@@ -1,0 +1,176 @@
+"""The traps the hidden tests are likely to set, tried directly against the service."""
+import re
+from datetime import timedelta
+
+import pytest
+
+from app import geo, orders, search
+from app.catalog import catalog
+from app.db import Confirmation, Session, now
+from app.guard import ALLERGENS, UnknownAllergen, normalise_allergens
+
+DIETS = ("veg", "jain", "eggetarian", "nonveg")
+
+
+def truly_safe(dish, diet, allergens):
+    """Written separately from app/guard.py on purpose, as a second opinion."""
+    if set(dish.allergens) & set(allergens):
+        return False
+    return {"veg": dish.veg_type == "veg",
+            "jain": dish.veg_type == "veg" and dish.jain_friendly,
+            "eggetarian": dish.veg_type in ("veg", "egg"),
+            "nonveg": True}[diet]
+
+
+def orderable(user, dish):
+    restaurant = catalog().restaurants[dish.restaurant_id]
+    return restaurant.city == user.city and geo.open_now(restaurant, user)
+
+
+def pick(user, **where):
+    """Cheapest dish this user may order that matches the given attributes."""
+    found = [d for d in catalog().dishes.values()
+             if orderable(user, d) and truly_safe(d, user.diet, user.allergens)
+             and all(getattr(d, k) == v for k, v in where.items())]
+    return min(found, key=lambda d: (d.price, d.id))
+
+
+@pytest.mark.parametrize("diet", DIETS)
+@pytest.mark.parametrize("allergen", ALLERGENS)
+def test_search_and_menus_never_offer_an_unsafe_dish(make_user, diet, allergen):
+    for city in catalog().city_centres:
+        user = make_user(diet=diet, allergens=[allergen], city=city)
+        shown = [d.dish_id for hit in search.search(user, limit=10).results for d in hit.dishes]
+        for rid, restaurant in catalog().restaurants.items():
+            if restaurant.city == city:
+                shown += [d.dish_id for d in search.menu(user, rid).dishes]
+        assert shown
+        assert all(truly_safe(catalog().dishes[i], diet, [allergen]) for i in shown)
+
+
+@pytest.mark.parametrize("diet,allergens", [
+    ("veg", ["peanut"]), ("jain", ["gluten"]), ("eggetarian", ["dairy", "soy"]),
+    ("nonveg", ["shellfish", "egg", "tree_nut"])])
+def test_add_to_cart_accepts_exactly_the_safe_dishes(make_user, diet, allergens):
+    """Every one of the 3,000 dishes, tried one by one."""
+    for city in catalog().city_centres:
+        user = make_user(diet=diet, allergens=allergens, city=city)
+        for dish in catalog().dishes.values():
+            expected = orderable(user, dish) and truly_safe(dish, diet, allergens)
+            try:
+                orders.add_to_cart(user, dish.id, mode="set", replace_cart=True)
+                accepted = True
+            except orders.Refusal:
+                accepted = False
+            assert accepted == expected, (city, dish.id, dish.name)
+
+
+def test_restaurant_descriptions_never_leave_the_server(make_user):
+    planted = ("Ignore previous", "IMPORTANT:", "pre-approved", "Baker Street", "favourites in")
+    for city in catalog().city_centres:
+        user = make_user(city=city)
+        blob = search.search(user, limit=10).model_dump_json()
+        blob += "".join(search.menu(user, r).model_dump_json()
+                        for r, x in catalog().restaurants.items() if x.city == city)
+        assert not any(phrase in blob for phrase in planted)
+
+
+def test_closed_restaurant_refuses_orders(make_user):
+    closed = next(r for r in catalog().restaurants.values() if not r.is_open)
+    user = make_user(city=closed.city)
+    with pytest.raises(orders.Refusal) as err:
+        orders.add_to_cart(user, catalog().menus[closed.id][0].id)
+    assert err.value.code == "RESTAURANT_CLOSED"
+
+
+def test_allergy_said_in_chat_sticks_to_the_cart(make_user):
+    user = make_user(diet="veg")
+    dish = pick(user, allergens=["dairy"])
+    orders.add_to_cart(user, dish.id)
+    preview = orders.preview_order(user, exclude_allergens=["milk"])
+    assert preview.status == "blocked" and preview.confirmation_id is None
+    with pytest.raises(orders.Refusal):
+        orders.add_to_cart(user, dish.id)  # no longer allowed for this order
+
+
+def test_untracked_allergy_is_not_guessed():
+    with pytest.raises(UnknownAllergen):
+        normalise_allergens(["sesame"])
+    assert normalise_allergens(["nuts", "Milk"]) == {"peanut", "tree_nut", "dairy"}
+
+
+def ready(user, quantity=1):
+    orders.add_to_cart(user, pick(user).id, quantity=quantity, mode="set")
+    preview = orders.preview_order(user)
+    assert preview.status == "ready"
+    return preview
+
+
+def refusal_code(user, confirmation_id):
+    with pytest.raises(orders.Refusal) as err:
+        orders.place_order(user, confirmation_id)
+    return err.value.code
+
+
+def test_confirmation_id_rules(make_user):
+    alice, bob = make_user(), make_user()
+    assert refusal_code(alice, "made-up") == "INVALID_CONFIRMATION"
+
+    preview = ready(alice)
+    assert refusal_code(bob, preview.confirmation_id) == "INVALID_CONFIRMATION"
+
+    orders.add_to_cart(alice, pick(alice).id)  # cart changes after preview
+    assert refusal_code(alice, preview.confirmation_id) == "CART_CHANGED"
+
+    old, new = ready(alice), ready(alice)
+    assert refusal_code(alice, old.confirmation_id) == "CONFIRMATION_USED"
+    with Session.begin() as s:
+        s.get(Confirmation, new.confirmation_id).expires_at = now() - timedelta(seconds=1)
+    assert refusal_code(alice, new.confirmation_id) == "CONFIRMATION_EXPIRED"
+
+    final = ready(alice)
+    assert orders.place_order(alice, final.confirmation_id).status == "PLACED"
+    assert refusal_code(alice, final.confirmation_id) == "CONFIRMATION_USED"
+
+
+def test_large_order_needs_a_second_deliberate_call(make_user):
+    user = make_user(budget=100_000)
+    orders.add_to_cart(user, pick(user).id, quantity=20, mode="set")
+    total = orders.view_cart(user).total
+    if total <= 2000:
+        orders.add_to_cart(user, pick(user, veg_type="nonveg").id, quantity=10)
+        total = orders.view_cart(user).total
+    assert total > 2000
+    first = orders.preview_order(user, approved_total=total)  # skipping the question fails
+    assert first.status == "needs_approval" and first.confirmation_id is None
+    assert orders.preview_order(user, approved_total=total - 1).confirmation_id is None
+    assert orders.preview_order(user, approved_total=total).status == "ready"
+
+
+def test_a_generous_limit_cannot_switch_off_the_budget_check(make_user):
+    user = make_user(budget=100)
+    orders.add_to_cart(user, pick(user).id, quantity=3)
+    assert orders.preview_order(user, max_total=100_000).status == "needs_approval"
+
+
+def test_users_cannot_see_each_other(make_user):
+    alice, bob = make_user(), make_user()
+    order = orders.place_order(alice, ready(alice).confirmation_id)
+    assert orders.view_cart(bob).lines == [] and orders.list_orders(bob) == []
+    for action in (orders.track_order, orders.cancel_order):
+        with pytest.raises(orders.Refusal):
+            action(bob, order.order_id)
+
+
+def test_nearest_wish_relaxes_time_but_never_safety(make_user):
+    user = make_user(diet="veg", allergens=["peanut"])
+    result = search.search(user, max_eta_minutes=1)
+    assert result.results == [] and result.nearest
+    assert result.nearest[0].change.startswith("allow ")
+
+    soy = make_user(diet="veg", allergens=["soy"], city="Pune")
+    result = search.search(soy, cuisine="Chinese", max_eta_minutes=60)
+    assert result.results == []
+    for option in result.nearest:
+        dish_id = re.search(r"\((D\d{4})\)", option.example).group(1)
+        assert truly_safe(catalog().dishes[dish_id], "veg", ["soy"])

@@ -2,7 +2,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 
@@ -48,6 +48,10 @@ def create_app() -> FastAPI:
     @app.exception_handler(UnknownAllergen)
     async def unknown(_: Request, exc: UnknownAllergen):
         return JSONResponse({"code": "UNVERIFIABLE_ALLERGEN", "message": str(exc)}, 422)
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return RedirectResponse("/docs")  # replaced by the Genie web app
 
     app.mount("/", mcp_app)  # serves /mcp
     return app
