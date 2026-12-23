@@ -1,0 +1,121 @@
+"""Tables. The catalogue is seeded once; everything a user owns carries user_id."""
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import JSON, ForeignKey, String, create_engine, func, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+from .config import DATABASE_URL
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+Session = sessionmaker(engine, expire_on_commit=False)
+
+
+def now() -> datetime:
+    """Naive UTC, so SQLite and Postgres behave the same."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Restaurant(Base):
+    __tablename__ = "restaurants"
+    id: Mapped[str] = mapped_column(String(8), primary_key=True)
+    name: Mapped[str]
+    city: Mapped[str] = mapped_column(index=True)
+    cuisine: Mapped[str]
+    description: Mapped[str]  # untrusted text: never returned by any API or tool
+    lat: Mapped[float]
+    lng: Mapped[float]
+    rating: Mapped[float]
+    open_hours: Mapped[str]
+    is_open: Mapped[bool]
+    price_band: Mapped[int]
+
+
+class Dish(Base):
+    __tablename__ = "dishes"
+    id: Mapped[str] = mapped_column(String(8), primary_key=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"), index=True)
+    name: Mapped[str]
+    veg_type: Mapped[str]
+    jain_friendly: Mapped[bool]
+    spice_level: Mapped[int]
+    allergens: Mapped[list] = mapped_column(JSON)
+    price: Mapped[int]
+    prep_minutes: Mapped[int]
+    rating: Mapped[float]
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str | None] = mapped_column(unique=True)
+    password_hash: Mapped[str | None]
+    name: Mapped[str] = mapped_column(default="")
+    diet: Mapped[str]
+    allergens: Mapped[list] = mapped_column(JSON)
+    budget: Mapped[int]
+    city: Mapped[str]
+    address: Mapped[str] = mapped_column(default="")
+    lat: Mapped[float]
+    lng: Mapped[float]
+    is_eval: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Token(Base):
+    __tablename__ = "tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)  # never the raw token
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str]  # "mcp" or "session"
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    expires_at: Mapped[datetime]
+
+
+class Cart(Base):
+    __tablename__ = "carts"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    restaurant_id: Mapped[str | None]
+    items: Mapped[dict] = mapped_column(JSON, default=dict)  # {dish_id: quantity}
+    rules: Mapped[dict] = mapped_column(JSON, default=dict)  # what this order's "wish" added
+    approval_hash: Mapped[str | None]                        # cart we asked approval for
+
+
+class Confirmation(Base):
+    __tablename__ = "confirmations"
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    cart_hash: Mapped[str]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    restaurant_id: Mapped[str]
+    lines: Mapped[list] = mapped_column(JSON)  # snapshot, so history never changes
+    total: Mapped[int]
+    address: Mapped[str]
+    prep_minutes: Mapped[int]
+    eta_minutes: Mapped[int]
+    placed_at: Mapped[datetime] = mapped_column(default=now)
+    cancelled_at: Mapped[datetime | None]
+
+
+def init_db() -> None:
+    """Create tables and load the dataset the first time."""
+    Base.metadata.create_all(engine)
+    with Session.begin() as s:
+        if s.scalar(select(func.count()).select_from(Restaurant)):
+            return
+        for model, filename in ((Restaurant, "restaurants.json"), (Dish, "dishes.json")):
+            rows = json.loads((DATA_DIR / filename).read_text())
+            s.execute(model.__table__.insert(), rows)
