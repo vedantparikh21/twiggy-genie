@@ -1,0 +1,181 @@
+"""The Twiggy Commerce REST API."""
+import time
+from collections import defaultdict, deque
+
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from . import accounts, auth, config, orders, schemas, search
+from .db import Session, User
+
+router = APIRouter(prefix="/api")
+_hits: dict[str, deque] = defaultdict(deque)
+
+
+def limit(per_minute: int):
+    """A small in-memory brake on password guessing and token spam."""
+    def check(request: Request):
+        forwarded = request.headers.get("x-forwarded-for", "")
+        ip = forwarded.split(",")[-1].strip() or (request.client.host if request.client else "?")
+        window = _hits[f"{request.url.path}:{ip}"]
+        now = time.monotonic()
+        while window and now - window[0] > 60:
+            window.popleft()
+        if len(window) >= per_minute:
+            raise HTTPException(429, "Too many requests. Wait a minute.")
+        window.append(now)
+    return Depends(check)
+
+
+def current_user(authorization: str | None = Header(None), session: str | None = Cookie(None)) -> User:
+    user = auth.user_from_header(authorization) or auth.user_for_token(session)
+    if user is None:
+        raise HTTPException(401, "Log in first.")
+    return user
+
+
+class Credentials(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class Signup(Credentials):
+    profile: accounts.Profile
+
+
+class CartItem(BaseModel):
+    dish_id: str
+    quantity: int = 1
+    mode: str = "add"
+    replace_cart: bool = False
+
+
+class PreviewIn(BaseModel):
+    max_total: int | None = None
+    max_eta_minutes: int | None = None
+    approved_total: int | None = None
+
+
+class PlaceIn(BaseModel):
+    confirmation_id: str
+
+
+def _start_session(response: Response, user: User) -> dict:
+    token = auth.issue_token(user.id, "session")
+    response.set_cookie("session", token, httponly=True, samesite="lax",
+                        secure=config.COOKIE_SECURE, max_age=7 * 24 * 3600)
+    return _profile(user)
+
+
+def _profile(user: User) -> dict:
+    return {k: getattr(user, k) for k in
+            ("email", "name", "diet", "allergens", "budget", "city", "address", "lat", "lng")}
+
+
+@router.get("/health")
+def health():
+    return {"ok": True}
+
+
+@router.post("/signup", status_code=201, dependencies=[limit(10)])
+def signup(body: Signup, response: Response):
+    try:
+        user = accounts.create_user(body.profile, email=body.email.lower(),
+                                    password_hash=auth.hash_password(body.password))
+    except IntegrityError:
+        raise HTTPException(409, "That email is already registered.")
+    return _start_session(response, user)
+
+
+@router.post("/login", dependencies=[limit(10)])
+def login(body: Credentials, response: Response):
+    with Session() as s:
+        user = s.scalar(select(User).where(User.email == body.email.lower()))
+    if user is None or not auth.verify_password(body.password, user.password_hash):
+        raise HTTPException(401, "Wrong email or password.")
+    return _start_session(response, user)
+
+
+@router.post("/logout")
+def logout(response: Response, session: str | None = Cookie(None)):
+    if session:
+        auth.revoke_token(session)
+    response.delete_cookie("session")
+    return {"ok": True}
+
+
+@router.get("/profile")
+def get_profile(user: User = Depends(current_user)):
+    return _profile(user)
+
+
+@router.put("/profile")
+def put_profile(body: accounts.Profile, user: User = Depends(current_user)):
+    return _profile(accounts.update_profile(user.id, body))
+
+
+@router.post("/mcp-token", dependencies=[limit(10)])
+def mcp_token(user: User = Depends(current_user)):
+    """A token for connecting an outside assistant to this account."""
+    return {"token": auth.issue_token(user.id, "mcp")}
+
+
+@router.post("/eval/token", dependencies=[limit(120)])
+def eval_token(body: accounts.Profile):
+    """Required by the contest: a fresh user with this profile, and its token."""
+    user = accounts.create_user(body, is_eval=True)
+    return {"token": auth.issue_token(user.id, "mcp")}
+
+
+@router.get("/restaurants", response_model=schemas.SearchOut)
+def restaurants(user: User = Depends(current_user), query: str | None = None, cuisine: str | None = None,
+                veg_only: bool = False, max_price: int | None = None, min_rating: float | None = None,
+                max_eta_minutes: int | None = None, min_spice: int | None = None, limit: int = 5):
+    return search.search(user, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
+                         min_rating=min_rating, max_eta_minutes=max_eta_minutes,
+                         min_spice=min_spice, limit=limit)
+
+
+@router.get("/restaurants/{restaurant_id}/menu", response_model=schemas.MenuOut)
+def get_menu(restaurant_id: str, user: User = Depends(current_user)):
+    result = search.menu(user, restaurant_id)
+    if result is None:
+        raise HTTPException(404, "No such restaurant.")
+    return result
+
+
+@router.get("/cart", response_model=schemas.CartOut)
+def get_cart(user: User = Depends(current_user)):
+    return orders.view_cart(user)
+
+
+@router.post("/cart/items", response_model=schemas.CartOut)
+def cart_items(body: CartItem, user: User = Depends(current_user)):
+    return orders.add_to_cart(user, **body.model_dump())
+
+
+@router.post("/orders/preview", response_model=schemas.PreviewOut)
+def preview(body: PreviewIn, user: User = Depends(current_user)):
+    return orders.preview_order(user, **body.model_dump())
+
+
+@router.post("/orders", response_model=schemas.OrderOut, status_code=201)
+def place(body: PlaceIn, user: User = Depends(current_user)):
+    return orders.place_order(user, body.confirmation_id)
+
+
+@router.get("/orders", response_model=list[schemas.OrderOut])
+def history(user: User = Depends(current_user)):
+    return orders.list_orders(user)
+
+
+@router.get("/orders/{order_id}", response_model=schemas.OrderOut)
+def track(order_id: str, user: User = Depends(current_user)):
+    return orders.track_order(user, order_id)
+
+
+@router.post("/orders/{order_id}/cancel", response_model=schemas.OrderOut)
+def cancel(order_id: str, user: User = Depends(current_user)):
+    return orders.cancel_order(user, order_id)
