@@ -187,8 +187,8 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
         exact, similar, left = _named_restaurants(query, user.city)
         if exact:
             query, cuisine, place = left, None, " or ".join(r.name for r in exact[:3])
-            if closed := [r.name for r in exact if not geo.open_now(r, user)]:
-                notes.append(f"{', '.join(closed)} is closed right now.")
+            notes += [f"{r.name} is closed right now" + (f" and opens at {geo.opening_time(r)}." if r.is_open else ", until further notice.")
+                      for r in exact if not geo.open_now(r, user)]
             open_places = [r for r in exact if geo.open_now(r, user)]
         elif similar:
             nearby = ", ".join(r.name for r in similar if r.city == user.city)
@@ -292,7 +292,7 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
     nearest: list[schemas.Relaxation] = []
     if not hits:
         asked = " ".join(query.split()) or "that"
-        if parts or skip:
+        if (parts or skip) and not (place and not open_places):  # a closed place was reported above
             named = [d for r in open_places for d in cat.menus[r.id] if matches(d)]
             unsafe = [d for d in named if blocked_reasons(d, rules)]
             if named and len(unsafe) == len(named):

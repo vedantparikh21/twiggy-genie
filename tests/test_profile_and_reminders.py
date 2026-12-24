@@ -111,12 +111,13 @@ def test_reminders_are_private_and_can_be_stopped(monkeypatch):
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("remind me when khichdi is available", ("khichdi", "")), ("let me know when pizza is available", ("pizza", "")),
-    ("when khichdi is back, ping me", ("khichdi", "")), ("khichdi jab mile tab bata dena", ("khichdi", "")),
-    ("ping me once it is available", ("idli", "")), ("remind me when you have khichdi", ("khichdi", "")),
-    ("khichdi, ping me when available", ("khichdi", "")), ("order a masala dosa now and ping me when khichdi is available", ("khichdi", "order a masala dosa now and")),
-    ("I don't see any khichdi here, please ping me when it is available", ("khichdi", "")),
-    ("don't forget to remind me when khichdi is available", ("khichdi", "don't forget to")),
+    ("remind me when khichdi is available", (["khichdi"], "")), ("let me know when pizza is available", (["pizza"], "")),
+    ("when khichdi is back, ping me", (["khichdi"], "")), ("khichdi jab mile tab bata dena", (["khichdi"], "")),
+    ("ping me once it is available", (["idli"], "")), ("remind me when you have khichdi", (["khichdi"], "")),
+    ("khichdi, ping me when available", (["khichdi"], "")), ("order a masala dosa now and ping me when khichdi is available", (["khichdi"], "order a masala dosa now and")),
+    ("I don't see any khichdi here, please ping me when it is available", (["khichdi"], "")),
+    ("don't forget to remind me when khichdi is available", (["khichdi"], "don't forget to")),
+    ("ping me when khichdi or idli is available", (["khichdi", "idli"], "")),
     ("tell me what is available", None), ("tell me which desserts are available right now", None), ("tell me if khichdi is available", None),
     ("tell me once more what is in my cart", None), ("tell me a good dessert for after dinner", None), ("remind me what is in my cart", None),
     ("remind me when my order arrives", None), ("notify me when my order is back on track", None), ("khichdi please", None), ("is khichdi available?", None)])
@@ -194,6 +195,19 @@ def test_moving_to_another_city_empties_the_cart_but_keeps_allergies(chat, monke
     chat.put("/api/profile", json={"diet": "veg", "city": "Pune"})
     cart = chat.get("/api/cart").json()
     assert cart["lines"] == [] and cart["applied_rules"]["excluded_allergens"] == ["peanut"]
+
+
+def test_an_order_beside_a_reminder_is_not_lost(chat, monkeypatch):
+    at(monkeypatch, 12)  # khichdi is open already, so there is nothing to wait for
+    said = chat.say("order an idli sambar now and ping me when khichdi is available")
+    assert "available right now" in said and '"type": "receipt"' in said
+    assert "Idli" in chat.get("/api/cart").json()["lines"][0]["name"] and chat.waiting() == []
+
+
+def test_a_closed_restaurant_is_called_closed(chat, monkeypatch):
+    at(monkeypatch, 4)
+    said = chat.say("Urban Kitchen 14 khichdi")
+    assert "Urban Kitchen 14 is closed right now and opens at 10 AM" in said and "no match" not in said
 
 
 def test_cancelling_one_reminder_leaves_the_other(chat):

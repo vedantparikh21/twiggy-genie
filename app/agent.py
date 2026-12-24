@@ -367,14 +367,21 @@ def _remind(user, chat: dict, text: str) -> tuple[str, str]:
     asked = reminders.read(text, [m["content"] for m in chat["messages"][-12:] if m["role"] == "user"])
     if not asked:
         return "", text
-    dish, rest = asked
+    dishes, rest = asked
     rest = rest if basic.wanted_words(rest) or basic.cuisine_in(rest) else ""
-    if not dish:
+    if not dishes[0]:
         return "Which dish should I watch for? Say, for example, \"remind me when khichdi is available\".", rest
-    if reminders.look(user, dish)["state"] == "open":
-        return "", text
-    said, is_set = reminders.add(user, dish)
-    return said + ("" if is_set or rest else " Shall I find the closest thing we do have?"), rest
+    said, helped = [], False
+    for dish in dishes[:reminders.MOST]:
+        if reminders.look(user, dish)["state"] == "open":
+            if not rest and len(dishes) == 1:
+                return "", text
+            answer, is_set = f"No ping needed for {dish}: it is available right now, so just ask for it.", True
+        else:
+            answer, is_set = reminders.add(user, dish)
+        said.append(answer)
+        helped = helped or is_set
+    return " ".join(said) + ("" if helped or rest else " Shall I find the closest thing we do have?"), rest
 
 
 def _swapped(text: str, said: str, cart: dict) -> bool:

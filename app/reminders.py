@@ -42,8 +42,8 @@ def asks_to_stop(text: str) -> bool:
     return _STOP.search(_clean(text)) is not None
 
 
-def read(text: str, earlier: list[str] = ()) -> tuple[str, str] | None:
-    """(dish to watch, everything else the message says), or None if it asks for no reminder. The dish is the one in
+def read(text: str, earlier: list[str] = ()) -> tuple[list[str], str] | None:
+    """(dishes to watch, everything else the message says), or None if it asks for no reminder. The dishes are those in
     the "when ... is available" part, else one named beside it, else one from the user's last messages."""
     t = _clean(text)
     m = next((m for p in _ASKS if (m := p.search(t))), None)
@@ -51,14 +51,15 @@ def read(text: str, earlier: list[str] = ()) -> tuple[str, str] | None:
         return None
     rest = f"{t[:m.start()]} {t[m.end():]}".strip(" ,.")
     parts = [g for g in reversed(m.groups()) if g]
-    if dish := next((d for g in parts if (d := basic.wanted_words(g))), ""):
-        return dish, rest
+    for part in parts:
+        if dishes := [d for x in re.split(r"\b(?:or|and|ya|aur)\b", part) if (d := basic.wanted_words(x))]:
+            return list(dict.fromkeys(dishes)), rest
     named = [w for w in re.findall(r"[a-z]+", parts[0] if parts else "") if w not in _NOT_A_DISH]
     if named and search._words(" ".join(named)):
-        return " ".join(named), rest  # "pizza": on no menu at all
+        return [" ".join(named)], rest  # "pizza": on no menu at all
     if dish := basic.wanted_words(rest):
-        return dish, ""  # "khichdi, ping me when available" asks for one thing, not two
-    return next((d for old in reversed(earlier) if (d := basic.wanted_words(old))), ""), rest
+        return [dish], ""  # "khichdi, ping me when available" asks for one thing, not two
+    return [next((d for old in reversed(earlier) if (d := basic.wanted_words(old))), "")], rest
 
 
 def look(user, dish: str) -> dict:

@@ -91,7 +91,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         return NOTE + found["notes"][-1].replace("would the user like", "would you like")
     if not found["results"]:
         nearest = f" Closest I can do: {found['nearest'][0]['change']}, e.g. {found['nearest'][0]['example']}." if found["nearest"] else ""
-        notes = " ".join(n for n in found["notes"] if n.startswith(("All ", "No open", "No restaurant", "No menu", "Every restaurant")) or " has no match " in n)
+        notes = " ".join(n for n in found["notes"] if n.startswith(("All ", "No open", "No restaurant", "No menu", "Every restaurant")) or " has no match " in n or " is closed right now" in n)
         if any(n.startswith("No restaurant in") for n in found["notes"]):  # on no menu in this city
             return NOTE + f"I looked under every lid in {user.city}, but {words or 'that'} is not on any menu here, sorry!{nearest}"
         return NOTE + f"I found nothing that fits. {notes}{nearest}"
