@@ -1,0 +1,272 @@
+// Genie's web app. No framework, no build step. All server text goes in through textContent.
+const $ = (id) => document.getElementById(id);
+const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
+const DIETS = { veg: "Vegetarian", jain: "Jain", eggetarian: "Eggetarian", nonveg: "Non-veg" };
+const ALLERGENS = { peanut: "Peanut", tree_nut: "Tree nuts", dairy: "Dairy", gluten: "Gluten", soy: "Soy", egg: "Egg", shellfish: "Shellfish" };
+const STAGES = { PLACED: "Placed", ACCEPTED: "Accepted", PREPARING: "Cooking", OUT_FOR_DELIVERY: "On its way", DELIVERED: "Delivered" };
+const STEPS = {
+  search_restaurants: "looked for dishes", get_menu: "read a menu", add_to_cart: "changed the cart", view_cart: "checked the cart",
+  preview_order: "checked the contract", place_order: "placed the order", track_order: "tracked the order", cancel_order: "cancelled the order",
+};
+const IDEAS = ["Something spicy under ₹300 in 30 minutes", "Biryani for two", "Kuch meetha, under 200", "Order from Dosa Junction 7"];
+const rupees = (n) => "₹" + n.toLocaleString("en-IN");
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c !== null && c !== undefined));
+  return node;
+}
+
+async function api(path, method = "GET", body) {
+  const response = await fetch("/api" + path, {
+    method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg.replace("Value error, ", "")).join(" ") : data.detail;
+    throw Object.assign(new Error(detail || data.message || "That did not work. Please try again."), { status: response.status });
+  }
+  return data;
+}
+
+// ---------- profile form (used on the welcome page and in the dialog)
+function profileFields(p = {}) {
+  const pills = (type, name, options, chosen) => el("div", { className: "pills" }, ...Object.entries(options).map(([value, label]) =>
+    el("label", {}, el("input", { type, name, value, checked: chosen.includes(value) }), el("span", { textContent: label }))));
+  const city = el("select", { name: "city" }, ...CITIES.map((c) => el("option", { textContent: c, selected: c === p.city })));
+  return el("div", {},
+    el("fieldset", {}, el("legend", { textContent: "I eat" }), pills("radio", "diet", DIETS, [p.diet || "veg"])),
+    el("fieldset", {}, el("legend", { textContent: "I am allergic to" }), pills("checkbox", "allergens", ALLERGENS, p.allergens || [])),
+    el("label", {}, "Any other allergy", el("input", { name: "other", placeholder: "e.g. sesame", value: (p.untracked_allergens || []).join(", ") })),
+    el("div", { className: "two" }, el("label", {}, "City", city),
+      el("label", {}, "Usual budget (₹)", el("input", { name: "budget", type: "number", min: 1, max: 100000, value: p.budget || 500 }))),
+    el("label", {}, "Address", el("input", { name: "address", maxLength: 300, placeholder: "City centre if left empty", value: p.address || "" })));
+}
+function readProfile(form) {
+  const data = new FormData(form);
+  return {
+    diet: data.get("diet"), city: data.get("city"), address: data.get("address"), budget: Number(data.get("budget")) || 500,
+    allergens: [...data.getAll("allergens"), ...data.get("other").split(",").map((x) => x.trim()).filter(Boolean)],
+  };
+}
+
+// ---------- welcome
+let mode = "guest";
+$("start-profile").append(profileFields());
+document.querySelectorAll(".tabs button").forEach((tab) => tab.onclick = () => {
+  mode = tab.dataset.mode;
+  document.querySelectorAll(".tabs button").forEach((t) => t.setAttribute("aria-pressed", t === tab));
+  $("credentials").hidden = mode === "guest";
+  $("start-profile").hidden = mode === "login";
+  $("guest-hint").hidden = mode !== "guest";
+  document.querySelectorAll("#credentials input").forEach((i) => i.required = mode !== "guest");
+  $("start").querySelector(".primary").textContent = mode === "login" ? "Log in" : mode === "signup" ? "Create account" : "Start ordering";
+});
+$("start").onsubmit = async (event) => {
+  event.preventDefault();
+  const form = event.target, error = form.querySelector(".error");
+  const who = { email: form.email.value, password: form.password.value };
+  error.textContent = "";
+  try {
+    if (mode === "guest") await api("/guest", "POST", readProfile(form));
+    if (mode === "signup") await api("/signup", "POST", { ...who, profile: readProfile(form) });
+    if (mode === "login") await api("/login", "POST", who);
+    await open();
+  } catch (e) { error.textContent = e.message; }
+};
+
+// ---------- contract and cart panel
+function showContract(rules) {
+  const chip = (text, limit) => {
+    const li = el("li", { textContent: text, className: limit ? "limit" : "" });
+    if (limit) li.append(el("button", { textContent: "×", ariaLabel: `Remove limit: ${text}`, onclick: async () => {
+      showCart(await api("/contract/" + limit, "DELETE")); staleReceipts();
+    } }));
+    return li;
+  };
+  $("contract").replaceChildren(chip(DIETS[rules.diet]),
+    ...rules.excluded_allergens.map((a) => chip("No " + ALLERGENS[a].toLowerCase())),
+    ...rules.unverifiable_allergens.map((a) => chip(`No ${a} (cannot verify)`)),
+    ...(rules.max_total ? [chip("Up to " + rupees(rules.max_total), "max_total")] : []),
+    ...(rules.max_eta_minutes ? [chip(`Within ${rules.max_eta_minutes} min`, "max_eta_minutes")] : []));
+}
+function showCart(cart) {
+  showContract(cart.applied_rules);
+  if (!cart.lines.length) return $("cart").replaceChildren(el("p", { className: "hint", textContent: "Nothing here yet. Tell Genie what you want." }));
+  const set = async (dish_id, quantity) => {
+    try { showCart(await api("/cart/items", "POST", { dish_id, quantity, mode: "set" })); staleReceipts(); }
+    catch (e) { note(e.message); }
+  };
+  $("cart").replaceChildren(el("strong", { textContent: cart.restaurant_name }),
+    ...cart.lines.map((x) => el("div", { className: "item" },
+      el("span", {}, x.name, el("br"), el("small", { textContent: `${rupees(x.unit_price)} each, spice ${x.spice_level} of 5` })),
+      el("div", { className: "stepper" },
+        el("button", { textContent: "−", ariaLabel: `One less ${x.name}`, onclick: () => set(x.dish_id, x.quantity - 1) }), String(x.quantity),
+        el("button", { textContent: "+", ariaLabel: `One more ${x.name}`, onclick: () => set(x.dish_id, x.quantity + 1) })))),
+    el("div", { className: "total" }, el("span", { textContent: `Total, about ${cart.eta_minutes} min` }), el("span", { textContent: rupees(cart.total) })),
+    el("button", { className: "primary", textContent: "Review order", onclick: () => send("Review my order") }));
+}
+
+// ---------- chat
+const log = $("log");
+const scroll = () => { log.scrollTop = log.scrollHeight; };
+const say = (who, text) => { const node = el("div", { className: "msg " + who, textContent: text }); log.append(node); scroll(); return node; };
+const note = (text) => say("genie", text);
+const staleReceipts = () => log.querySelectorAll(".receipt:not(.stale)").forEach((r) => {
+  r.classList.add("stale"); r.querySelectorAll("button").forEach((b) => b.remove());
+});
+
+function receipt(p) {
+  const limitOnly = p.status === "blocked" && p.checks.every((c) => c.passed || c.severity !== "hard" || ["price_limit", "delivery_time"].includes(c.rule));
+  const stamp = { ready: "Contract kept", needs_approval: "Needs your OK", blocked: limitOnly ? "Over your limit" : "Not allowed" }[p.status];
+  const action = { ready: `Yes, order for ${rupees(p.cart.total)}`, needs_approval: `Yes, ${rupees(p.cart.total)} is OK` }[p.status]
+    || (limitOnly ? "Raise my limit for this order" : null);
+  return el("div", { className: "receipt" },
+    el("h3", { textContent: p.cart.restaurant_name }),
+    el("div", { textContent: "To: " + p.delivery_address }), el("hr"),
+    ...p.cart.lines.map((x) => el("div", { className: "sum" }, el("span", { textContent: `${x.quantity} × ${x.name}` }), el("span", { textContent: rupees(x.line_total) }))),
+    el("hr"), el("div", { className: "sum" }, el("strong", { textContent: `Total, ${p.cart.eta_minutes} min` }), el("strong", { textContent: rupees(p.cart.total) })), el("hr"),
+    el("ul", {}, ...p.checks.map((c) => el("li", { className: c.passed ? "pass" : c.severity, textContent: c.detail.replaceAll("Rs ", "₹") }))),
+    el("div", { className: "stamp " + p.status, textContent: stamp }),
+    action && el("button", { className: "primary", textContent: action, onclick: () => send("yes") }));
+}
+
+function tracker(order) {
+  const names = Object.keys(STAGES), list = el("ol", {}, ...names.map((s) => el("li", { textContent: STAGES[s] })));
+  const cancel = el("button", { textContent: "Cancel order", onclick: async () => {
+    try { await api(`/orders/${order.order_id}/cancel`, "POST"); show("CANCELLED"); } catch (e) { note(e.message); }
+  } });
+  const title = el("strong", {}), box = el("div", { className: "track" }, el("div", { className: "sum" }, title), list, cancel);
+  const show = (status) => {
+    const at = names.indexOf(status);
+    title.textContent = `${order.restaurant_name}, ${rupees(order.total)}: ${STAGES[status] || "Cancelled"}`;
+    [...list.children].forEach((li, i) => { li.className = i < at || status === "DELIVERED" ? "done" : i === at ? "now" : ""; });
+    cancel.hidden = at < 0 || at > 2;
+    if (at < 0 || status === "DELIVERED") source.close();
+  };
+  const source = new EventSource(`/api/orders/${order.order_id}/events`);
+  source.onmessage = (e) => show(JSON.parse(e.data).status);
+  log.querySelector(`[data-order="${order.order_id}"]`)?.remove();
+  box.dataset.order = order.order_id;
+  show(order.status);
+  return box;
+}
+
+let busy = false;
+async function send(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  busy = true; $("send").disabled = true; $("text").value = ""; $("ideas").replaceChildren();
+  staleReceipts();
+  say("me", text);
+  const steps = el("ol"), summary = el("summary"), trace = el("details", { className: "trace", hidden: true }, summary, steps);
+  log.append(trace);
+  const answer = say("genie", "");
+  let paper = null, order = null;
+  const handle = (e) => {
+    if (e.type === "text") answer.textContent += e.delta;
+    if (e.type === "contract") showContract(e.contract);
+    if (e.type === "cart") showCart(e.cart);
+    if (e.type === "receipt") {  // shown at once; its button wakes up when Genie has finished
+      const fresh = receipt(e.preview);
+      fresh.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      paper ? paper.replaceWith(fresh) : log.append(fresh);
+      paper = fresh;
+    }
+    if (e.type === "order") order = e.order;
+    if (e.type === "error") answer.textContent = e.message;
+    if (e.type === "tool") {
+      trace.hidden = false;
+      steps.append(el("li", {}, el("code", { textContent: `${e.name}(${JSON.stringify(e.args)})` }), ` ${e.ms} ms `,
+        e.ok ? null : el("span", { className: "no", textContent: "refused" }), el("pre", { textContent: e.summary })));
+      summary.textContent = "Genie " + [...new Set([...steps.children].map((li) => STEPS[li.firstChild.textContent.split("(")[0]]))].join(", ");
+    }
+    if (e.type === "done") summary.textContent += ` (${(e.ms / 1000).toFixed(1)} s, ${e.model})`;
+  };
+  try {
+    const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (!response.ok) throw new Error(response.status === 429 ? "That was a lot of wishes at once. Give me a minute." : "I could not hear that. Please try again.");
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (let buffer = "";;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const parts = (buffer + value).split("\n\n");
+      buffer = parts.pop();
+      parts.forEach((p) => handle(JSON.parse(p.slice(6))));
+      scroll();
+    }
+  } catch (e) { answer.textContent ||= e.message; }
+  if (order) log.append(tracker(order));
+  scroll(); speak(answer.textContent);
+  paper?.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+  busy = false; $("send").disabled = false; $("text").focus();
+}
+$("composer").onsubmit = (event) => { event.preventDefault(); send($("text").value); };
+
+// ---------- voice (browser built-in, free)
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Recognition) {
+  const ear = new Recognition();
+  let listening = false;
+  $("mic").hidden = $("voice-options").hidden = false;
+  ear.interimResults = true;
+  ear.onresult = (e) => {
+    $("text").value = [...e.results].map((r) => r[0].transcript).join("");
+    if (e.results[e.results.length - 1].isFinal) send($("text").value);
+  };
+  ear.onend = () => { listening = false; $("mic").classList.remove("on"); };
+  ear.onerror = (e) => { if (e.error === "not-allowed") note("I need microphone permission to hear you."); };
+  $("mic").onclick = () => {
+    if (listening) return ear.stop();
+    window.speechSynthesis?.cancel();
+    ear.lang = $("lang").value; ear.start(); listening = true; $("mic").classList.add("on"); $("speak").checked = true;
+  };
+}
+function speak(text) {
+  if (!$("speak").checked || !window.speechSynthesis) return;
+  const words = new SpeechSynthesisUtterance(text.replaceAll("Rs ", "rupees "));
+  words.lang = $("lang").value;
+  window.speechSynthesis.cancel(); window.speechSynthesis.speak(words);
+}
+
+// ---------- header and dialogs
+document.querySelectorAll("[data-close]").forEach((b) => b.onclick = () => b.closest("dialog").close());
+$("new-wish").onclick = async () => { showCart(await api("/chat/reset", "POST")); log.replaceChildren(); greet(); };
+$("logout").onclick = async () => { await api("/logout", "POST"); location.reload(); };
+$("open-profile").onclick = async () => { $("edit-profile").replaceChildren(profileFields(await api("/profile"))); $("profile-dialog").showModal(); };
+$("profile-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const error = event.target.querySelector(".error");
+  error.textContent = "";
+  try {
+    await api("/profile", "PUT", readProfile(event.target));
+    $("profile-dialog").close(); staleReceipts(); showCart(await api("/cart"));
+  } catch (e) { error.textContent = e.message; }
+};
+$("open-connect").onclick = () => { $("connect-config").hidden = true; $("connect-dialog").showModal(); };
+$("make-token").onclick = async () => {
+  const { token } = await api("/mcp-token", "POST");
+  $("connect-config").textContent = JSON.stringify({ mcpServers: { twiggy: { url: location.origin + "/mcp", headers: { Authorization: "Bearer " + token } } } }, null, 2);
+  $("connect-config").hidden = false;
+};
+$("open-quarantine").onclick = async () => {
+  $("quarantine-list").replaceChildren(...(await api("/quarantine")).map((q) => el("li", { textContent: `${q.restaurant}, ${q.city}: tried to ${q.tried_to}` })));
+  $("quarantine-dialog").showModal();
+};
+
+function greet() {
+  note("Namaste! What are you hungry for? You can mention a price, a time limit or an allergy, in English or Hinglish.");
+  $("ideas").replaceChildren(...IDEAS.map((idea) => el("button", { textContent: idea, onclick: () => send(idea) })));
+}
+async function open() {
+  let past;
+  try { past = await api("/chat"); } catch (e) { $("welcome").hidden = false; return; }
+  $("welcome").hidden = true; $("app").hidden = $("nav").hidden = false;
+  log.replaceChildren(); showCart(past.cart);
+  past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", m.content));
+  if (!past.messages.length) greet();
+  const [latest] = await api("/orders");
+  if (latest && !["DELIVERED", "CANCELLED"].includes(latest.status)) log.append(tracker(latest));
+  scroll();
+}
+open();

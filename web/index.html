@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twiggy Genie</title>
+  <meta name="description" content="Order food by making a wish. Every wish becomes a contract, checked in code.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪔</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700&family=Mukta:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Twiggy <span>Genie</span></h1>
+    <nav id="nav" hidden>
+      <button id="new-wish">New wish</button>
+      <button id="open-connect">Connect an assistant</button>
+      <button id="open-profile">Profile</button>
+      <button id="logout">Log out</button>
+    </nav>
+  </header>
+
+  <main id="welcome" hidden>
+    <section class="pitch">
+      <h2>Make a wish.<br>Get a contract.</h2>
+      <p>Tell Genie what you want to eat. Your limits and allergies are pinned to the order by code before the AI
+        reads a word, and you see a receipt with every check before anything is ordered.</p>
+      <p class="example">“Kuch spicy under ₹300, 30 minutes mein, no peanuts”</p>
+    </section>
+    <form id="start" class="card">
+      <div class="tabs" role="group" aria-label="How to start">
+        <button type="button" data-mode="guest" aria-pressed="true">Try as guest</button>
+        <button type="button" data-mode="signup" aria-pressed="false">Sign up</button>
+        <button type="button" data-mode="login" aria-pressed="false">Log in</button>
+      </div>
+      <div id="credentials" hidden>
+        <label>Email <input name="email" type="email" autocomplete="email"></label>
+        <label>Password <input name="password" type="password" minlength="8" autocomplete="current-password"></label>
+      </div>
+      <div id="start-profile"></div>
+      <p class="error" role="alert"></p>
+      <button class="primary">Start ordering</button>
+      <p class="hint" id="guest-hint">Guests always see restaurants as they are at 8 PM, so there is something open whenever you try this.</p>
+    </form>
+  </main>
+
+  <main id="app" hidden>
+    <section class="chat" aria-label="Chat with Genie">
+      <div id="log" aria-live="polite"></div>
+      <div id="ideas"></div>
+      <form id="composer">
+        <button type="button" id="mic" aria-label="Speak your wish" title="Speak your wish" hidden>🎙</button>
+        <input id="text" maxlength="600" autocomplete="off" placeholder="What are you craving?" aria-label="Your message">
+        <button class="primary" id="send">Send</button>
+      </form>
+      <div class="voice" id="voice-options" hidden>
+        <label><input type="checkbox" id="speak"> Read replies aloud</label>
+        <label>I speak <select id="lang"><option value="en-IN">English / Hinglish</option><option value="hi-IN">हिन्दी</option></select></label>
+      </div>
+    </section>
+    <aside aria-label="Your order">
+      <section><h2>Your contract</h2><ul id="contract" class="chips"></ul></section>
+      <section><h2>Your cart</h2><div id="cart"></div></section>
+      <section><button id="open-quarantine" class="link">What restaurants tried to tell the AI</button></section>
+    </aside>
+  </main>
+
+  <dialog id="profile-dialog"><form id="profile-form">
+    <h2>Your profile</h2>
+    <p class="hint">Only you can change this here. No assistant can edit your address or allergies.</p>
+    <div id="edit-profile"></div>
+    <p class="error" role="alert"></p>
+    <div class="row"><button type="button" data-close>Close</button><button class="primary">Save profile</button></div>
+  </form></dialog>
+
+  <dialog id="connect-dialog">
+    <h2>Connect an assistant</h2>
+    <p>Use Twiggy from Cursor, MCP Inspector or any assistant that speaks MCP. The token acts as you for ordering, but it
+      cannot change your address, diet or allergies.</p>
+    <button class="primary" id="make-token">Create a token</button>
+    <pre id="connect-config" hidden></pre>
+    <div class="row"><button type="button" data-close>Close</button></div>
+  </dialog>
+
+  <dialog id="quarantine-dialog">
+    <h2>Traps in the menu data</h2>
+    <p>These restaurants hid instructions for AI assistants in their descriptions. Genie never receives any
+      description, so none of these can reach it.</p>
+    <ul id="quarantine-list"></ul>
+    <div class="row"><button type="button" data-close>Close</button></div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
