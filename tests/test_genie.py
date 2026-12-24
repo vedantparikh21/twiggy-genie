@@ -381,3 +381,18 @@ def test_make_it_two_is_two_whatever_mode_the_model_uses(genie):
     assert genie.cart()["lines"][0]["quantity"] == 2
     genie("two more", [("add_to_cart", {"dish_id": "D0001", "quantity": 2})], "Four now. Say yes to order.")
     assert genie.cart()["lines"][0]["quantity"] == 4
+
+
+def test_a_different_dish_is_never_slipped_in_silently(genie):
+    search = ("search_restaurants", {"query": "prawn curry"})
+    events = genie("I want prawn curry", [search], [DOSA], "Added a masala dosa. Say yes to order.")
+    assert "Not quite what you asked for" in said(events)
+    genie.reset()
+    events = genie("I want prawn curry", [search], [DOSA], "Prawn curry is not available, so I added a dosa. Say yes to order.")
+    assert "Not quite" not in said(events)
+
+
+def test_the_closing_line_is_given_in_one_language_only(genie):
+    genie("masala dosa please", [DOSA], "Say yes to order.")
+    prompt = genie.script.seen[0][0][0]["content"]
+    assert "Say yes to order." in prompt and "boliye" not in prompt and "{closing}" not in prompt

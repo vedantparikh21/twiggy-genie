@@ -345,8 +345,12 @@ def main():
     if not a.report:
         done, only = {r["id"] for r in rows}, set(a.only.split(",")) if a.only else None
         for case in [c for c in CASES if c[0] not in done and (not only or c[0] in only)]:
-            row = run_case(a.base_url, case)
-            if "basic mode" in row["models"] and not a.allow_basic:
+            for wait in (70, 70, 0):  # every model resting is usually a per-minute limit, so give it a moment
+                row = run_case(a.base_url, case)
+                if "basic mode" not in row["models"] or a.allow_basic:
+                    break
+                time.sleep(wait)
+            else:
                 print("The free model quotas are used up. Run the same command later to continue.")
                 break
             rows.append(row)
