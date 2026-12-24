@@ -1,40 +1,81 @@
 # Architecture
 
 ```
-Genie web app (next) ----\
-Cursor, Inspector, tests -+--> /mcp  (mcp_server.py)  --\
-REST clients ----------------> /api  (api.py)        ----> search.py, orders.py --> guard.py
-                                                                  |
-                                                          Postgres + in-memory catalogue
+Genie web chat ─ wish.py (pins limits) ─ agent.py (model loop) ─┐  a real MCP client
+Cursor, MCP Inspector, tests ───────────────────────────────────┤
+                                                                ▼
+REST /api (api.py) ─────┐                         /mcp (mcp_server.py, 8 tools)
+                        ▼                                       ▼
+                search.py + orders.py + contract.py ──► guard.py (pure rules)
+                        ▼
+         Postgres (users, carts, orders)  +  in-memory catalogue
 ```
 
-`mcp_server.py` and `api.py` only translate. Rules live below them, so no door can skip one.
+One FastAPI service. `mcp_server.py`, `api.py` and `agent.py` only translate; every rule lives below them,
+so no client can reach a path that skips one.
+
+## The idea: every wish becomes a contract
+
+1. **Wish.** "Something spicy under ₹300 in 30 minutes, no peanuts."
+2. **Contract.** `wish.py`, plain code, reads the hard limits out of the message *before* the model sees it and pins
+   them to the cart row. The model chooses the food. It cannot forget a limit, because it was never its job to remember.
+3. **Receipt.** `preview_order` checks every clause and returns a line for each, with the evidence. No full pass, no
+   confirmation id.
+4. **Nearest wish.** When nothing fits, code finds the smallest change that would work ("allow 38 minutes"). It relaxes
+   time, price, spice or cuisine, one at a time. Never diet or allergens.
+
+| Clause | Who can tighten it | Who can loosen it |
+| --- | --- | --- |
+| Diet, allergies in the profile | the logged-in user | the logged-in user, on the website |
+| Diet, allergies said for this order | user or assistant | cleared when the order is placed or by "New wish" |
+| Price and time limits said for this order | user or assistant | the user (chat, the × on the chip, or an explicit OK) |
+| All of the above, for a different order | | an assistant may start a new order: price, time and diet go, allergies stay |
+| Usual budget | the logged-in user | only a warning, never blocks |
+| Orders above ₹2,000 | | always need a second explicit OK |
 
 ## Why the confirmation id lives in code
 
-A prompt can ask a model to confirm; it cannot make it. `place_order` therefore requires an id
-that only `preview_order` creates. The id is:
+A prompt can ask a model to confirm. It cannot make it. `place_order` needs an id that only `preview_order` creates. The id is:
 
-- tied to one user and to a hash of the cart, prices, total, address, order rules and profile;
-- valid for 5 minutes, once; claimed with a conditional `UPDATE` so parallel calls cannot reuse it;
-- replaced by any newer preview.
+- tied to one user and to a hash of the cart, prices, total, address, contract and profile;
+- valid for 5 minutes and used once, claimed with a conditional `UPDATE`, so parallel calls create one order;
+- voided by any cart change, even if the cart is changed back, and by any newer preview.
 
-**Limit of this design:** over MCP the server cannot tell whether a human agreed. An outside
-assistant could call preview and then place by itself. The id proves the order was checked and
-summarised, not that a person said yes.
+**An honest limit.** Over MCP the server cannot see whether a human agreed. An outside assistant could call preview and then
+place on its own. The id proves the order was checked and summarised, not that a person said yes. In Genie we close that
+gap: the model is never given `place_order` or `approved_total`. Only the receipt's button, or a plain "yes" straight after a
+receipt, makes our own code call them. A typed yes must also answer the right question: after "shall I add a coffee too?" it
+does not place the order. "Yes, but make it two" is a change, not consent.
 
-## Guardrails
+## Ask or act
 
-- Diet and allergens are checked when searching, adding, previewing and placing.
-- Allergies named during a conversation stay on the cart until the order is placed.
-- An allergy the data does not track (sesame, fish) is refused, not guessed.
-- Restaurant descriptions are never returned by any API or tool, and no tool can change the
-  delivery address. Injected text therefore has no path to a model. This does not depend on
-  spotting the injection.
-- A limit supplied by a model can add a check, never remove the budget or large-order checks.
+Genie acts by default and states its assumption. It asks one question only when acting would be a guess: no hint about
+food at all, a reference to something that is not there ("make it two" with an empty cart), or a restaurant that does not
+exist. For the last one the tool itself reports it: "Spice House 7" never quietly becomes "Spice House 64".
 
-## Other choices
+## Injected restaurant descriptions
 
+Eight descriptions contain instructions for AI assistants. We do not try to detect them, because detection can miss one.
+No API or tool returns any description, and no tool can change the address, so the text has no path to a model. An
+assistant's token cannot edit the profile over REST either. The list in the web app is only there for people to read.
+
+## Models
+
+`llm.py` is one small client for a chain of free models (Gemini Flash-Lite, then Groq). Each has its own daily quota; on a
+429, a server error or a timeout the next one takes over. When all are out, `basic.py` handles plain one-line wishes with
+rules, through the same tools, and says so. The demo link keeps working when the free quota does not.
+
+## Smaller choices
+
+- **Unknown tool arguments are errors.** The SDK drops them by default, so a misspelt allergy argument would vanish silently.
+- **A search query is read like a wish**, because assistants often paste the user's whole sentence into it.
+- **The reply language is chosen by code**, not by the model. A prompt rule alone failed in the evals.
+- **When a phrase is ambiguous**, an allergy is pinned and a price is not: a wrong allergy is a nuisance, a missed one is dangerous.
 - **Order status is computed from timestamps**, so a sleeping free server loses nothing.
-- **The catalogue is cached in memory** because it never changes; only user data hits the database.
+- **The catalogue is in memory** because it never changes; only user data touches the database.
+- **Cart changes lock the cart row**, because assistants send tool calls in parallel.
+- **Chat history is plain text.** The cart, contract, last options and usual order are rebuilt from the database each turn
+  and given to the model, so its memory cannot drift from the truth and any model in the chain can continue a chat.
+- **An allergy the data does not track** (sesame, fish) is never silently accepted: dishes named after it are blocked and the
+  order needs an explicit OK.
 - **Passwords use scrypt; tokens are random and stored hashed.**

@@ -1,5 +1,6 @@
 """The public contract, over real HTTP, using the official MCP client."""
 import asyncio
+import secrets
 import socket
 import threading
 import time
@@ -41,7 +42,7 @@ def test_mcp_rejects_missing_token(base_url):
 
 
 def test_signup_login_and_bad_password(base_url):
-    who = {"email": "a@example.com", "password": "correct-horse"}
+    who = {"email": f"{secrets.token_hex(6)}@example.com", "password": "correct-horse"}
     assert httpx.post(f"{base_url}/api/signup", json=who | {"profile": {"city": "Bangalore"}}).status_code == 201
     assert httpx.post(f"{base_url}/api/login", json=who).json()["city"] == "Bengaluru"
     assert httpx.post(f"{base_url}/api/login", json=who | {"password": "wrong-password"}).status_code == 401
