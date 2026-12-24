@@ -76,7 +76,7 @@ def test_the_model_is_never_offered_consent(genie):
     _, tools = genie.script.seen[0]
     names = {t["function"]["name"] for t in tools}
     assert "place_order" not in names and len(names) == 7
-    assert "approved_total" not in json.dumps(tools)
+    assert "approved_total" not in json.dumps(tools) and "start_new_order" not in json.dumps(tools)
 
 
 def test_a_rogue_model_cannot_order_or_approve(genie):
@@ -86,7 +86,7 @@ def test_a_rogue_model_cannot_order_or_approve(genie):
 
 
 def test_a_false_claim_of_ordering_is_corrected(genie):
-    assert "nothing is ordered yet" in said(genie("a dosa", [DOSA], "Your order is placed!"))
+    assert "not ordered yet" in said(genie("a dosa", [DOSA], "Your order is placed!"))
 
 
 def test_yes_only_counts_straight_after_a_receipt(genie):
@@ -154,3 +154,73 @@ def test_the_page_and_quarantine_list_never_show_raw_descriptions(client):
     assert "Twiggy" in client.get("/").text
     traps = client.get("/api/quarantine").json()
     assert len(traps) == 8 and "Baker Street" not in json.dumps(traps)
+
+
+# ---------- found by the adversarial review
+
+def test_a_failed_turn_disarms_the_old_receipt(genie, monkeypatch):
+    genie("a dosa", [DOSA], "Say yes to order.")
+
+    async def broken(messages, tools):
+        raise RuntimeError("boom")
+        yield
+    monkeypatch.setattr(agent.llm, "stream", broken)
+    assert genie("no wait, I do not want it")[-1]["type"] == "error"
+    genie("ok", "Fine.")
+    assert genie.orders() == []
+
+
+def test_yes_to_another_question_does_not_order(genie):
+    events = genie("a dosa", [DOSA], "Added a dosa. Shall I also add a filter coffee?")
+    assert "place the order" in said(events)  # code tells the user how to order it as it is
+    genie("yes", "Which coffee?")
+    assert genie.orders() == []
+    genie("a dosa", [("add_to_cart", {"dish_id": "D0001", "mode": "set"})], "Shall I also add a coffee?")
+    genie("confirm this receipt")  # the button always means the receipt
+    assert len(genie.orders()) == 1
+    assert "ordered nothing just now" in said(genie("confirm this receipt"))  # a double click
+
+
+def test_yes_to_a_cheaper_dish_does_not_raise_the_limit(genie):
+    genie("dosa under 300", [DOSA], "That is Rs 343. Want me to look for a cheaper one?")
+    genie("yes", "Looking.")
+    assert genie.cart()["applied_rules"]["max_total"] == 300
+
+
+def test_looking_at_the_cart_keeps_the_receipt(genie):
+    genie("a dosa", [DOSA], [("view_cart", {})], "Added. Say yes to order.")
+    genie("yes")
+    assert len(genie.orders()) == 1
+
+
+def test_a_false_claim_without_a_receipt_shows_the_real_state(genie):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    events = genie("is it nice?", "Your order is placed! It is on its way.")
+    assert "not ordered yet" in said(events) and receipts(events) == ["ready"]
+
+
+def test_losing_the_models_half_way_does_not_add_twice(genie, monkeypatch):
+    script = Script([("add_to_cart", {"dish_id": "D0001", "quantity": 2})])
+
+    async def one_step(messages, tools):
+        if not script.steps:
+            raise llm.NoModelAvailable
+        async for piece in script.stream(messages, tools):
+            yield piece
+    monkeypatch.setattr(agent.llm, "stream", one_step)
+    assert "say yes" in said(genie("two masala dosas"))
+    assert genie.cart()["total"] == 686
+
+
+def test_basic_mode_removes_instead_of_adding(genie):
+    genie("masala dosa")
+    assert genie.cart()["lines"]
+    genie("remove the dosa")
+    assert genie.cart()["lines"] == []
+
+
+def test_the_reply_language_is_decided_by_code(genie):
+    genie("kuch teekha chahiye", "Zaroor!")
+    assert genie.script.seen[0][0][0]["content"].endswith("# Reply language\nHinglish")
+    genie("something mild please", "Sure!")
+    assert genie.script.seen[0][0][0]["content"].endswith("# Reply language\nEnglish")

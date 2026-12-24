@@ -4,11 +4,12 @@ Genie is an ordinary MCP client of our own /mcp endpoint, so it gets exactly the
 the refusals any outside assistant gets. Three things are kept away from the model:
 
 1. Limits. wish.py reads them from the user's words and pins them before the model runs.
-2. Consent. The model never sees `place_order` or `approved_total`. Only a plain "yes"
-   straight after a receipt (or the button, which sends one) makes this code call them.
+2. Consent. The model never sees `place_order` or `approved_total`. Only the receipt's button,
+   or a plain "yes" straight after a receipt, makes this code call them.
 3. The receipt. Code runs `preview_order` after every cart change; the model cannot skip it.
 """
 import json
+import re
 import time
 from collections import Counter
 from collections.abc import AsyncIterator
@@ -23,13 +24,16 @@ from .db import Chat, Session
 
 MAX_STEPS = 6
 REVIEW = "review my order"  # what the cart panel's button sends; needs no model
+CONFIRM = "confirm this receipt"  # what the receipt's button sends
+KEPT_FROM_MODEL = ("approved_total", "start_new_order")  # consent, and forgetting the user's limits
 HISTORY = 12  # messages the model sees
 
 SYSTEM = """You are Genie, the ordering assistant of Twiggy, a food delivery app in India.
-Match the language of the user's latest message: English gets English, Hinglish gets Hinglish, Hindi gets Hindi. Never switch on your own.
+Write only in the language named under "Reply language". Never switch on your own.
 Be warm and brief: at most 3 short sentences, plain text, no markdown.
 
-ACT by default. If the message names a dish, cuisine, taste, diet, price or time, do not ask: search, add the best match, and say what you assumed.
+ACT by default. If the message names a dish, cuisine, taste, diet, allergy, price or time, do not ask: search, add the best match, and say what you assumed.
+Never ask "shall I add it?". Adding is free and easy to undo; the user decides on the receipt.
 ASK exactly one short question, using no tools, only when acting would be a guess:
 - there is no hint at all about food ("something nice")
 - it refers to something that is not there ("make it two" with an empty cart)
@@ -122,7 +126,8 @@ def tools_for_model(listed) -> list[dict]:
         if tool.name == "place_order":
             continue
         schema = _simplify(tool.input_schema)
-        schema.get("properties", {}).pop("approved_total", None)
+        for name in KEPT_FROM_MODEL:
+            schema.get("properties", {}).pop(name, None)
         out.append({"type": "function", "function": {
             "name": tool.name, "description": tool.description, "parameters": schema}})
     return out
@@ -174,9 +179,9 @@ class Turn:
     def __init__(self, mcp: Client, chat: dict):
         self.mcp, self.chat = mcp, chat
         self.events: list[dict] = []
-        self.calls, self.placed, self.preview = 0, False, None
+        self.calls, self.placed, self.preview, self.changed = 0, False, None, False
 
-    async def call(self, name: str, **args) -> tuple[bool, dict | str]:
+    async def call(self, name: str, /, **args) -> tuple[bool, dict | str]:
         """Call one MCP tool and record it for the visible trace."""
         self.calls += 1
         started = time.monotonic()
@@ -194,7 +199,8 @@ class Turn:
             self.preview = data
             self.events += [{"type": "receipt", "preview": data}, {"type": "cart", "cart": data["cart"]}]
         elif "applied_rules" in data and "lines" in data:
-            self.preview = None  # the cart changed, so any earlier receipt is void
+            if name == "add_to_cart":  # the cart changed, so any earlier receipt is void
+                self.preview, self.changed = None, True
             self.events.append({"type": "cart", "cart": data})
         elif "order_id" in data:
             self.events.append({"type": "order", "order": data})
@@ -217,6 +223,8 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     started = time.monotonic()
     chat = await run_in_threadpool(load_chat, user)
     pending, chat["pending"] = chat["pending"], None  # a "yes" only counts straight after a receipt
+    if pending:  # stored at once: if this turn breaks, a later "ok" must not find the old receipt armed
+        await run_in_threadpool(save_chat, user, chat)
     said, usage = "", {"model": "rules", "tokens_in": 0, "tokens_out": 0, "llm_calls": 0}
 
     transport = httpx2.ASGITransport(app=app)
@@ -227,7 +235,12 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
             if text.strip().lower() == REVIEW:
                 ok, data = await turn.call("preview_order")
                 said = "Here is your receipt." if ok else "Your cart is empty. What are you hungry for?"
-            elif pending and wish.is_yes(text):
+            elif text.strip().lower() == CONFIRM and not pending:
+                ok, _ = await turn.call("preview_order")
+                said = "That receipt is no longer current, so I ordered nothing just now. " + (
+                    "Please check this one." if ok else "Your cart is empty.")
+            elif pending and (text.strip().lower() == CONFIRM or wish.is_yes(text)
+                              and (pending.get("typed_yes", True) or wish.names_the_order(text))):
                 said = await _consent(turn, user, pending)
             else:
                 wished = wish.read(text)
@@ -240,19 +253,33 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             said += event["delta"]
                         yield event
                 except llm.NoModelAvailable:
-                    if not said:
+                    if turn.changed:  # the models ran out half way: report what was done, do not do it twice
+                        extra = basic.verdict(True, turn.preview, "I updated your cart") if turn.preview else "I updated your cart."
+                        said += extra
+                        yield {"type": "text", "delta": extra}
+                    elif not said:
                         usage["model"] = "basic mode"
                         said = await basic.reply(turn, user, text, wished)
                         for event in turn.drain():
                             yield event
                         yield {"type": "text", "delta": said}
-                        said = said or ""
                 else:
                     if not said:
                         said = "Sorry, I lost my thread there. Could you say that again?"
                         yield {"type": "text", "delta": said}
-                    elif not turn.placed and turn.preview and _claims_order(said):
-                        fix = " (To be clear: nothing is ordered yet. Say yes to place it.)"
+                    elif _claims_order(said):
+                        ok = True
+                        if not turn.preview:  # "Done, placed!" without any receipt: show the real state
+                            ok, _ = await turn.call("preview_order")
+                            events = turn.drain()
+                            for event in events if ok else []:  # an empty cart is not worth showing as an error
+                                yield event
+                        if ok:
+                            fix = " (To be clear: what is in your cart is not ordered yet.)"
+                            said += fix
+                            yield {"type": "text", "delta": fix}
+                    if turn.preview and not _asks_to_order(said):
+                        fix = _how_to_order(turn.preview)
                         said += fix
                         yield {"type": "text", "delta": fix}
             if usage["model"] == "rules":
@@ -264,7 +291,8 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
         raise_to = over_limit(turn.preview)
         if raise_to or turn.preview["status"] != "blocked":
             chat["pending"] = {"status": turn.preview["status"], "total": turn.preview["cart"]["total"],
-                               "confirmation_id": turn.preview["confirmation_id"], "raise_to": raise_to}
+                               "confirmation_id": turn.preview["confirmation_id"], "raise_to": raise_to,
+                               "typed_yes": usage["model"] == "rules" or _asks_to_order(said)}
     chat["messages"] = [*chat["messages"], {"role": "user", "content": text}, {"role": "assistant", "content": said}]
     await run_in_threadpool(save_chat, user, chat)
     yield {"type": "done", **usage, "tool_calls": turn.calls, "ms": round((time.monotonic() - started) * 1000)}
@@ -274,6 +302,25 @@ def _claims_order(text: str) -> bool:
     t = text.lower()
     return any(p in t for p in ("order is placed", "order has been placed", "placed your order", "order is confirmed",
                                 "order confirmed", "order placed", "order ho gaya", "is on its way"))
+
+
+def _asks_to_order(said: str) -> bool:
+    """Is Genie's last question about the order itself? If it asked something else ("add a coffee
+    too?"), a typed "yes" answers that, and must not place the order."""
+    questions = re.findall(r"[^.!?\n]*\?", said)
+    if not questions:
+        return True
+    asked = questions[-1]
+    if re.search(r"\b(?:place|confirm|say yes|raise|approve|proceed|go over|go ahead)\b", asked, re.I):
+        return True
+    return wish.names_the_order(asked) and not re.search(
+        r"\b(?:add|another|cheaper|different|else|instead|also|too|aur|bhi)\b", asked, re.I)
+
+
+def _how_to_order(preview: dict) -> str:
+    if preview["status"] == "blocked":
+        return ""
+    return f' (To order this as it is, Rs {preview["cart"]["total"]}, tap the receipt or say "place the order".)'
 
 
 async def _consent(turn: Turn, user, pending: dict) -> str:
@@ -303,7 +350,9 @@ async def _consent(turn: Turn, user, pending: dict) -> str:
 async def _think(turn: Turn, user, chat: dict, text: str, usage: dict) -> AsyncIterator[dict]:
     """The model loop: think, call tools, look at results, answer."""
     state = await run_in_threadpool(_state, user, chat)
-    messages = [{"role": "system", "content": f"{SYSTEM}\n\n# Right now\n{state}"},
+    earlier = next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), "")
+    language = wish.language(text, earlier)
+    messages = [{"role": "system", "content": f"{SYSTEM}\n\n# Right now\n{state}\n\n# Reply language\n{language}"},
                 *chat["messages"][-HISTORY:], {"role": "user", "content": text}]
     tools = tools_for_model((await turn.mcp.list_tools()).tools)
     allowed = {t["function"]["name"] for t in tools}
@@ -335,7 +384,8 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict) -> AsyncI
             if name not in allowed or not isinstance(args, dict):
                 answer = "That tool call is not valid."
             else:
-                args.pop("approved_total", None)
+                for kept in KEPT_FROM_MODEL:
+                    args.pop(kept, None)
                 ok, data = await turn.call(name, **args)
                 answer = _for_model(name, data) if ok else f"Refused. {data}"
                 cart_changed = (cart_changed or name == "add_to_cart") and not (ok and name == "preview_order")

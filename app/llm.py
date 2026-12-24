@@ -94,7 +94,8 @@ async def stream(messages: list[dict], tools: list[dict]) -> AsyncIterator[str |
                                        headers={"Authorization": f"Bearer {os.environ[key]}"}) as response:
                     if response.status_code != 200:
                         detail = (await response.aread()).decode(errors="replace")
-                        _resting[name] = time.monotonic() + _rest_seconds(response.status_code, response.headers, detail)
+                        if response.status_code not in (400, 413):  # those are about this request, not the model
+                            _resting[name] = time.monotonic() + _rest_seconds(response.status_code, response.headers, detail)
                         print(f"llm: {name} answered {response.status_code}, trying the next model", flush=True)
                         continue
                     async for line in response.aiter_lines():

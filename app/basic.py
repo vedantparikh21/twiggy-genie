@@ -26,6 +26,17 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         return NOTE + (f"Order {order['order_id']} is {order['status'].replace('_', ' ').lower()}." if ok
                        else "You have no orders yet.")
 
+    if re.search(r"\b(?:remove|cancel|delete|drop|hatao|hata do|nahi chahiye|(?:don'?t|do not) want)\b", t):
+        _, cart = await turn.call("view_cart")
+        words = search._words(_dish_words(t))
+        line = next((x for x in cart["lines"] if words and words <= search._words(x["name"])), None)
+        if line is None:
+            return NOTE + "I could not find that in your cart. You can also change it with the - button in the cart."
+        ok, data = await turn.add(dish_id=line["dish_id"], quantity=0, mode="set")
+        if ok and not turn.preview:
+            return NOTE + f"Removed {line['name']}. Your cart is empty now."
+        return NOTE + verdict(ok, data, f"Removed {line['name']}")
+
     exact, similar, _ = search._named_restaurants(text, user.city)
     without_avoided = re.sub(r"\b(?:no|without|allergic to|avoid)\b[^.;]*", " ", t)
     words = _dish_words(without_avoided)
@@ -37,7 +48,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         if not cart["lines"]:
             return NOTE + "Your cart is empty. What would you like, and how many?"
         ok, data = await turn.add(dish_id=cart["lines"][-1]["dish_id"], quantity=wish.quantity, mode="set")
-        return NOTE + _verdict(ok, data, f"Changed it to {wish.quantity}")
+        return NOTE + verdict(ok, data, f"Changed it to {wish.quantity}")
     if not signal:
         return NOTE + "Happy to help! What are you in the mood for: a dish, a cuisine or a price?"
 
@@ -56,10 +67,10 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
     hit = found["results"][0]
     dish = hit["dishes"][0]
     ok, data = await turn.add(dish_id=dish["dish_id"], quantity=min(quantity, 20))
-    return NOTE + _verdict(ok, data, f"I picked {dish['name']} from {hit['name']}")
+    return NOTE + verdict(ok, data, f"I picked {dish['name']} from {hit['name']}")
 
 
-def _verdict(ok: bool, data, done: str) -> str:
+def verdict(ok: bool, data, done: str) -> str:
     if not ok:
         return "I could not do that: " + str(data).split(": ", 2)[-1]
     if data["status"] == "ready":
