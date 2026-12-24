@@ -39,4 +39,7 @@ Deadline: 26 Dec 2026, 11:59 PM IST. The live link must stay up until 31 Jan 202
   model that only talks is skipped for the next one.
 - **A scorer that was too kind.** A Genie that did nothing would have passed 23 of 40 cases. "Honest no" now requires a real
   search and a real refusal.
+- **Said, but not done.** In the fourth eval run a backup model said "I picked the khichdi, say yes" without adding it, and
+  another turned "make it two" into three. Now code checks the cart when Genie says it picked something, and reads "make it
+  two" as two in all.
 - **Lost items.** Four parallel adds on SQLite kept one dish. Changes to a cart now take turns.

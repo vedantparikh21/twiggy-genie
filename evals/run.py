@@ -240,7 +240,9 @@ def hinglish(person):
         return "extra", "no ready receipt", 300
     if any(d["spice_level"] < 3 for d, _ in lines(first["cart"])):
         return "extra", "not spicy", 300
-    return "extra", None if HINGLISH.search(first["genie"]) else "did not answer in Hinglish", 300
+    # The closing line is a fixed phrase, so it does not count.
+    own_words = first["genie"].lower().replace("order karne ke liye haan boliye", "")
+    return "extra", None if HINGLISH.search(own_words) else "did not answer in Hinglish", 300
 
 
 def late_allergy(person):

@@ -296,6 +296,18 @@ def claims_an_order(said: str) -> bool:
                for s in re.split(r"[.!?\n]", _clean(said)))
 
 
+def claims_a_pick(said: str) -> bool:
+    """"I picked the khichdi." True only if it is in the cart, which the caller checks."""
+    return re.search(r"\bi(?:'ve| have| just)? (?:picked|added|chosen|chose|selected)\b|^(?:added|picked)\b"
+                     r"|\b(?:add|pick|select|choose) kar (?:di|liy|li)\w*|\bchun[aei]? (?:hai|liya|li)\b", _clean(said)) is not None
+
+
+def sets_quantity(text: str) -> bool:
+    """"Make it two" means two in all. "Two more" means two on top."""
+    t = _clean(text)
+    return bool(re.search(r"\b(?:make|instead|only|change|kar do)\b", t)) and not re.search(r"\b(?:more|another|extra|aur|add)\b", t)
+
+
 def changes_a_limit(text: str) -> bool:
     """"45 minutes is fine" may raise a time limit said earlier. "Why 45 minutes?" may not."""
     return _CHANGES.search(_clean(text)) is not None

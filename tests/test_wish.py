@@ -131,7 +131,7 @@ def test_reply_language(text, expected):
     ("Shall I also add a filter coffee?", False), ("Shall I go ahead and swap it for a milder one?", False),
     ("Shall I order a raita with that?", False), ("Let me know if you'd like a coffee too.", False),
     ("क्या मैं कॉफी भी ऑर्डर करूँ?", False), ("Is that okay?", False),
-    ("Shall I proceed with this order?", True), ("Order karne ke liye haan boliye.", True), ("Do you approve this order?", True),
+    ("ऑर्डर करने के लिए हाँ कहें।", True), ("Shall I proceed with this order?", True), ("Order karne ke liye haan boliye.", True), ("Do you approve this order?", True),
     ("Would you like to order filter coffee with it?", False), ("Kya aap coffee order karna chahenge?", False),
     ("Say yes to add a filter coffee.", False), ("Agar aap chahein to sasta wala dhoondh doon.", False),
     ("Coffee chahiye to haan boliye.", False), ("Shall I cancel this order?", False), ("Would you like to order 2?", False),

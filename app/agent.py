@@ -45,7 +45,7 @@ How to order:
 - "spicy" is min_spice 3; "less spicy" is max_spice at least one below the current dish. "light" suggests cuisine Healthy or low spice.
 - To change a quantity use mode "set". To swap, add the new dish, then set the old one to quantity 0.
 - All dishes in a cart come from one restaurant. If a tool says DIFFERENT_RESTAURANT, search again inside the cart's restaurant or ask.
-- After a cart change the app shows the user a receipt with every price and check. Do not repeat it. Say what you picked and why, then end with "Say yes to order." in the reply language. Ask or offer nothing else in that message.
+- After a cart change the app shows the user a receipt with every price and check. Do not repeat it. Say what you picked and why, then end with one of these, in the reply language: "Say yes to order." / "Order karne ke liye haan boliye." / "ऑर्डर करने के लिए हाँ कहें।" Ask or offer nothing else in that message.
 - You cannot place orders. Never say an order is placed, confirmed or on its way unless track_order says so.
 - If the receipt is blocked or needs approval, say exactly why and offer one fix.
 
@@ -371,9 +371,10 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
     tools = tools_for_model((await turn.mcp.list_tools()).tools)
     allowed = {t["function"]["name"] for t in tools}
 
+    reminded = False
     for step in range(MAX_STEPS):
         reply = None
-        async for piece in llm.stream(messages, tools if step < MAX_STEPS - 1 else [], must_act and step == 0):
+        async for piece in llm.stream(messages, tools if step < MAX_STEPS - 1 else [], must_act and step == 0 or reminded):
             if isinstance(piece, str):
                 yield {"type": "text", "delta": piece}
             else:
@@ -383,6 +384,12 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
         usage["tokens_in"] += reply.tokens_in
         usage["tokens_out"] += reply.tokens_out
         if not reply.tool_calls:
+            if must_act and not reminded and not turn.changed and wish.claims_a_pick(reply.text) \
+                    and not (await run_in_threadpool(orders.view_cart, user)).lines:
+                reminded = True  # "I picked the khichdi, say yes": but nothing is in the cart yet
+                messages += [{"role": "assistant", "content": reply.text},
+                             {"role": "user", "content": "(App: the cart is still empty. Call add_to_cart now for the dish you just named.)"}]
+                continue
             return
         if reply.text:
             yield {"type": "text", "delta": "\n"}
@@ -400,6 +407,8 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
             else:
                 for kept in KEPT_FROM_MODEL:
                     args.pop(kept, None)
+                if name == "add_to_cart" and args.get("quantity") == wished.quantity and wish.sets_quantity(text):
+                    args["mode"] = "set"  # "make it two" is two, not two more
                 ok, data = await turn.call(name, **args)
                 answer = _for_model(name, data) if ok else f"Refused. {data}"
                 cart_changed = (cart_changed or name == "add_to_cart") and not (ok and name == "preview_order")
@@ -410,3 +419,5 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
             for event in turn.drain():
                 yield event
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": answer})
+        if reminded and turn.preview:
+            return  # the sentence the user already read is true now

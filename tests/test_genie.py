@@ -364,3 +364,20 @@ def test_basic_mode_make_it_two_is_two(genie):
     genie("masala dosa")
     genie("make it two masala dosas")
     assert [line["quantity"] for line in genie.cart()["lines"]] == [2]
+
+
+# ---------- found by the fourth eval run
+
+def test_a_dish_genie_only_talked_about_is_really_added(genie):
+    events = genie("masala dosa", "I picked the Mysore Masala Dosa. Say yes to order.", [DOSA], "Not reached.")
+    assert receipts(events) == ["ready"] and "Not reached" not in said(events)
+    genie("yes")
+    assert len(genie.orders()) == 1
+
+
+def test_make_it_two_is_two_whatever_mode_the_model_uses(genie):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    genie("make it two", [("add_to_cart", {"dish_id": "D0001", "quantity": 2})], "Two now. Say yes to order.")
+    assert genie.cart()["lines"][0]["quantity"] == 2
+    genie("two more", [("add_to_cart", {"dish_id": "D0001", "quantity": 2})], "Four now. Say yes to order.")
+    assert genie.cart()["lines"][0]["quantity"] == 4

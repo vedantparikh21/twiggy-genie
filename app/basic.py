@@ -6,7 +6,7 @@ import re
 from . import search
 from .catalog import catalog
 from .hindi import to_latin
-from .wish import Wish
+from .wish import Wish, sets_quantity
 
 NOTE = "(Basic mode: my AI model is resting, so short, plain wishes work best.) "
 _CUISINES = {"chinese": "Chinese", "south indian": "South Indian", "north indian": "North Indian",
@@ -89,8 +89,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
     if cart["lines"] and cart["restaurant_id"] != hit["restaurant_id"]:
         return NOTE + (f"{dish['name']} is at {hit['name']}, but your cart is from {cart['restaurant_name']}, and one order comes from "
                        "one restaurant. Order this cart first, or tap New wish to start again.")
-    instead = re.search(r"\b(?:make|instead|only|change)\b", t)  # "make it two masala dosas" is two, not two more
-    ok, data = await turn.add(dish_id=dish["dish_id"], quantity=min(quantity, 20), mode="set" if instead else "add")
+    ok, data = await turn.add(dish_id=dish["dish_id"], quantity=min(quantity, 20), mode="set" if sets_quantity(t) else "add")
     return NOTE + verdict(ok, data, f"I picked {quantity} x {dish['name']} from {hit['name']}")
 
 
