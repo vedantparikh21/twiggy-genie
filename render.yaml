@@ -10,6 +10,10 @@ services:
     envVars:
       - key: DATABASE_URL   # paste the Neon connection string in the dashboard
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
       - key: COOKIE_SECURE
         value: "true"
       - key: PYTHON_VERSION
