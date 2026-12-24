@@ -21,6 +21,8 @@ _DEFAULT_CHAIN = ("gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,"
 _EXTRA = {"openai/gpt-oss-120b": {"reasoning_effort": "low"}, "openai/gpt-oss-20b": {"reasoning_effort": "low"},
           "qwen/qwen3.8-27b": {"reasoning_format": "hidden"}}
 
+_UNSIGNED = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+
 _resting: dict[str, float] = {}  # model -> time it may be tried again
 
 
@@ -52,9 +54,11 @@ def _rest_seconds(status: int, headers, body: str) -> float:
 
 
 def _for_provider(messages: list[dict], provider: str) -> list[dict]:
-    """Gemini attaches private signatures to its tool calls; Groq rejects unknown fields."""
+    """Gemini signs its tool calls and refuses to continue a chat where one is unsigned, unless it
+    carries this documented placeholder. Groq rejects the field altogether."""
     if provider == "gemini":
-        return messages
+        return [{**m, "tool_calls": [{**m["tool_calls"][0], "extra_content": m["tool_calls"][0].get("extra_content") or _UNSIGNED},
+                                     *m["tool_calls"][1:]]} if m.get("tool_calls") else m for m in messages]
     return [{**m, "tool_calls": [{k: v for k, v in c.items() if k != "extra_content"} for c in m["tool_calls"]]}
             if m.get("tool_calls") else m for m in messages]
 
@@ -99,7 +103,8 @@ async def stream(messages: list[dict], tools: list[dict], must_act: bool = False
                         detail = (await response.aread()).decode(errors="replace")
                         if response.status_code not in (400, 413):  # those are about this request, not the model
                             _resting[name] = time.monotonic() + _rest_seconds(response.status_code, response.headers, detail)
-                        print(f"llm: {name} answered {response.status_code}, trying the next model", flush=True)
+                        why = (re.search(r'"message":\s*"([^"]{0,160})', detail) or ["", ""])[1] if response.status_code == 400 else ""
+                        print(f"llm: {name} answered {response.status_code}, trying the next model. {why}".strip(), flush=True)
                         continue
                     async for line in response.aiter_lines():
                         if not line.startswith("data: ") or line == "data: [DONE]":

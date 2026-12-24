@@ -34,7 +34,7 @@ Be warm and brief: at most 3 short sentences, plain text, no markdown.
 
 ACT by default. If the message names a dish, cuisine, taste, diet, allergy, price or time, do not ask: search, add the best match, and say what you assumed.
 Never ask "shall I add it?". Adding is free and easy to undo; the user decides on the receipt.
-ASK exactly one short question, using no tools, only when acting would be a guess:
+ASK exactly one short question, ending in a question mark and using no tools, only when acting would be a guess:
 - there is no hint at all about food ("something nice")
 - it refers to something that is not there ("make it two" with an empty cart)
 - a tool note says the named restaurant does not exist
@@ -353,8 +353,10 @@ async def _consent(turn: Turn, user, pending: dict) -> str:
 async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: wish.Wish) -> AsyncIterator[dict]:
     """The model loop: think, call tools, look at results, answer."""
     state = await run_in_threadpool(_state, user, chat)
-    # Ask or act? A diet, limit, allergy or taste is enough to search on, so the first step must be a tool call.
-    must_act = bool(wished.clauses() or wished.min_spice or wished.max_spice)
+    # Ask or act? A dish, diet, limit, allergy or taste is enough to search on, so the first step must be a tool call.
+    about_this = re.search(r"\b(?:it|this|that)\b[^?]*\?", text.lower())  # "is it spicy?" is a question, not a wish
+    must_act = not about_this and bool(
+        basic.dish_words(text) or wished.clauses() or wished.min_spice or wished.max_spice)
     if must_act:
         state += "\nThis message already says enough to act on. Do not ask a question first: use a tool now."
     earlier = next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), "")

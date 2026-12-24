@@ -51,3 +51,13 @@ def test_a_model_that_talks_when_it_must_act_is_skipped(ask):
 def test_when_nobody_answers_basic_mode_is_told(ask):
     with pytest.raises(llm.NoModelAvailable):
         ask({"a": 429, "b": TALK}, must_act=True)
+
+
+def test_any_model_can_continue_what_another_started():
+    call = {"id": "c1", "type": "function", "function": {"name": "view_cart", "arguments": "{}"}}
+    signed = {**call, "extra_content": {"google": {"thought_signature": "real"}}}
+    chat = [{"role": "user", "content": "hi"}, {"role": "assistant", "tool_calls": [call, call]}, {"role": "assistant", "tool_calls": [signed]}]
+    for_gemini = llm._for_provider(chat, "gemini")
+    assert "skip" in for_gemini[1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"]
+    assert for_gemini[2]["tool_calls"][0] == signed
+    assert "extra_content" not in json.dumps(llm._for_provider(chat, "groq")) and "extra_content" not in chat[1]["tool_calls"][0]

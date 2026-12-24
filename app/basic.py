@@ -13,7 +13,7 @@ _CUISINES = {"chinese": "Chinese", "south indian": "South Indian", "north indian
              "dessert": "Desserts", "sweet dish": "Desserts", "meetha": "Desserts"}
 
 
-def _dish_words(text: str) -> str:
+def dish_words(text: str) -> str:
     known = {w for d in catalog().dishes.values() for w in search._words(d.name)} - {"veg", "special", "regular", "large", "combo"}
     words = [w for w in re.findall(r"[a-z]+", text.lower()) if w.rstrip("s") in known]
     return " ".join(dict.fromkeys(words))
@@ -28,7 +28,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
 
     if re.search(r"\b(?:remove|cancel|delete|drop|hatao|hata do|nahi chahiye|(?:don'?t|do not) want)\b", t):
         _, cart = await turn.call("view_cart")
-        words = search._words(_dish_words(t))
+        words = search._words(dish_words(t))
         line = next((x for x in cart["lines"] if words and words <= search._words(x["name"])), None)
         if line is None:
             return NOTE + "I could not find that in your cart. You can also change it with the - button in the cart."
@@ -39,7 +39,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
 
     exact, similar, _ = search._named_restaurants(text, user.city)
     without_avoided = re.sub(r"\b(?:no|without|allergic to|avoid)\b[^.;]*", " ", t)
-    words = _dish_words(without_avoided)
+    words = dish_words(without_avoided)
     cuisine = next((c for word, c in _CUISINES.items() if word in t), None)
     signal = exact or similar or words or cuisine or wish.clauses() or wish.min_spice or wish.max_spice
 

@@ -230,5 +230,9 @@ def test_the_reply_language_is_decided_by_code(genie):
 def test_code_tells_the_model_when_there_is_enough_to_act_on(genie):
     genie("jain food, gluten free", "ok")
     assert "enough to act on" in genie.script.seen[0][0][0]["content"] and genie.script.must_act
+    genie("I want prawn curry", "ok")
+    assert genie.script.must_act
+    genie("is it spicy?", "ok")
+    assert not genie.script.must_act
     genie("something nice", "ok")
     assert "enough to act on" not in genie.script.seen[0][0][0]["content"] and not genie.script.must_act
