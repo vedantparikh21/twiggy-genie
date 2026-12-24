@@ -203,7 +203,7 @@ def test_restaurants_can_be_found_by_name(make_user):
                search.search(user, query="rasmalai from Dosa Junction 7").results[0].dishes)
     # A place that does not exist is a question, never a near match.
     missing = search.search(user, query="Spice House 7")
-    assert missing.results == [] and "no restaurant called" in missing.notes[0]
+    assert missing.results == [] and "no restaurant with that name" in missing.notes[0]
 
 
 def test_users_cannot_see_each_other(make_user):

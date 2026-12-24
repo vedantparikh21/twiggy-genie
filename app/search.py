@@ -75,9 +75,10 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
                 notes.append(f"{', '.join(closed)} is closed right now.")
             open_places = [r for r in exact if geo.open_now(r, user)]
         elif similar:
-            names = ", ".join(f"{r.name} ({r.city})" for r in similar[:4])
-            notes.append(f"There is no restaurant called '{query}' in {user.city}. Similar names: {names}. "
-                         "Ask the user which place or dish they want; do not pick one for them.")
+            nearby = ", ".join(r.name for r in similar if r.city == user.city)
+            notes.append(f"There is no restaurant with that name in {user.city}. "
+                         + (f"Similar names here: {nearby}. " if nearby else "")
+                         + "Which place or dish would the user like instead?")
             return schemas.SearchOut(results=[], applied_rules=contract, notes=notes, nearest=[])
         if min_spice is None and max_spice is None and re.search(r"\bspicy\b", query):
             min_spice = 3

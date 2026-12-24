@@ -113,6 +113,15 @@ class Order(Base):
     cancelled_at: Mapped[datetime | None]
 
 
+class Chat(Base):
+    """Genie's memory for one user. Plain text only; tool traffic is not kept."""
+    __tablename__ = "chats"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    messages: Mapped[list] = mapped_column(JSON, default=list)  # [{role, content}]
+    shown: Mapped[list] = mapped_column(JSON, default=list)     # options from the last search
+    pending: Mapped[dict | None] = mapped_column(JSON)          # what a plain "yes" would now mean
+
+
 def init_db() -> None:
     """Create tables and load the dataset the first time."""
     with engine.begin() as conn:
