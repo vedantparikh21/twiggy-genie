@@ -8,8 +8,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, contract, orders
-from .api import current_token, current_user, limit
+from . import accounts, agent, contract, orders
+from .api import current_token, current_user, limit, logged_in_user
 from .catalog import catalog
 from .db import User
 
@@ -21,7 +21,7 @@ _TRICKS = [(r"delivery address", "change your delivery address"),
 
 
 class Message(BaseModel):
-    text: str = Field(min_length=1, max_length=600)
+    text: str = Field(min_length=1, max_length=600, pattern=r"^[^\x00]*$")
 
 
 def _sse(event: dict) -> str:
@@ -54,7 +54,8 @@ def reset(user: User = Depends(current_user)):
 
 
 @router.delete("/contract/{name}")
-def drop_limit(name: str, user: User = Depends(current_user)):
+def drop_limit(name: str, user: User = Depends(logged_in_user)):
+    """Loosening a limit is the user's call, so an assistant's token cannot do it."""
     try:
         contract.drop_limit(user, name)
     except ValueError as error:
@@ -63,7 +64,7 @@ def drop_limit(name: str, user: User = Depends(current_user)):
 
 
 @router.get("/orders/{order_id}/events")
-async def track_live(order_id: str, user: User = Depends(current_user)):
+async def track_live(order_id: accounts.Word, user: User = Depends(current_user)):
     await run_in_threadpool(orders.track_order, user, order_id)  # 404 before the stream starts
 
     async def events():

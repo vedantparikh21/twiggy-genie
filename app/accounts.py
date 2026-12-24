@@ -1,5 +1,8 @@
 """Creating users and editing profiles."""
-from pydantic import BaseModel, Field, field_validator
+import math
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from . import config
 from .catalog import catalog
@@ -9,13 +12,19 @@ from .guard import normalise_diet, read_allergens
 _CITY_ALIASES = {"bangalore": "Bengaluru", "bombay": "Mumbai", "new delhi": "Delhi", "madras": "Chennai"}
 
 
+# Text a database can store: no NUL bytes, no broken unicode. Length caps keep one user from slowing the rest.
+_CLEAN = r"^[^\x00]*$"
+Word = Annotated[str, StringConstraints(max_length=200, pattern=_CLEAN)]
+Allergens = Annotated[list[Word], Field(max_length=20)]
+
+
 class Profile(BaseModel):
     diet: str = "nonveg"
-    allergens: list[str] = Field(default_factory=list)
+    allergens: Allergens = Field(default_factory=list)
     city: str = "Bengaluru"
     budget: int = Field(default=config.DEFAULT_BUDGET, ge=1, le=100_000)
-    name: str = Field(default="", max_length=80)
-    address: str = Field(default="", max_length=300)
+    name: str = Field(default="", max_length=80, pattern=_CLEAN)
+    address: str = Field(default="", max_length=300, pattern=_CLEAN)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lng: float | None = Field(default=None, ge=-180, le=180)
 
@@ -34,7 +43,7 @@ class Profile(BaseModel):
     def _whole_rupees(cls, value):
         if value is None:
             return config.DEFAULT_BUDGET
-        return int(value) if isinstance(value, float) else value
+        return int(value) if isinstance(value, float) and math.isfinite(value) else value
 
     @field_validator("city")
     @classmethod

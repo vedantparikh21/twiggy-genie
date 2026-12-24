@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
@@ -16,7 +17,30 @@ from .mcp_server import mcp
 from .orders import Refusal
 
 logging.getLogger("httpx2").setLevel(logging.WARNING)  # one line per tool call is noise
+MAX_BODY = 64 * 1024
 WEB = Path(__file__).resolve().parent.parent / "web"
+
+
+class SmallBodies:
+    """Refuse large requests before they are read into the 512 MB of a free server."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        size = dict(scope["headers"]).get(b"content-length", b"0")
+        if not size.isdigit() or int(size) > MAX_BODY:
+            return await JSONResponse({"detail": "Request too large."}, 413)(scope, receive, send)
+        seen = 0
+
+        async def counted():  # a chunked body announces no length, so count it as it arrives
+            nonlocal seen
+            message = await receive()
+            seen += len(message.get("body", b""))
+            return {"type": "http.disconnect"} if seen > MAX_BODY else message
+        await self.app(scope, counted, send)
 
 
 def create_app() -> FastAPI:
@@ -45,6 +69,17 @@ def create_app() -> FastAPI:
                 return JSONResponse({"error": "missing or invalid bearer token"}, 401,
                                     {"WWW-Authenticate": "Bearer"})
         return await call_next(request)
+
+    app.add_middleware(SmallBodies)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, exc: RequestValidationError):
+        # Say what is wrong without echoing the input, which may be a password.
+        return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, 422)
+
+    @app.exception_handler(ValueError)
+    async def bad_value(_: Request, exc: ValueError):
+        return JSONResponse({"detail": str(exc)[:200]}, 422)
 
     @app.exception_handler(Refusal)
     async def refused(_: Request, exc: Refusal):

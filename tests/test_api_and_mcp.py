@@ -93,3 +93,43 @@ def test_full_order_over_mcp(base_url, mode):
                 assert (await call("add_to_cart", dish_id="D0002")).is_error  # chicken, veg user
 
     asyncio.run(run())
+
+
+# ---------- found by the adversarial review
+
+def test_a_misspelt_safety_argument_is_an_error(base_url):
+    headers = {"Authorization": f"Bearer {new_token(base_url)}"}
+
+    async def run():
+        async with httpx.AsyncClient(headers=headers) as http:
+            async with Client(streamable_http_client(f"{base_url}/mcp", http_client=http)) as mcp:
+                result = await mcp.call_tool("add_to_cart", {"dish_id": "D0001", "allergens": ["peanut"]})
+                tools = (await mcp.list_tools()).tools
+                return result, tools
+    result, tools = asyncio.run(run())
+    assert result.is_error and "allergens" in result.content[0].text
+    assert all(t.input_schema["additionalProperties"] is False for t in tools)
+    assert httpx.post(f"{base_url}/api/cart/items", headers=headers, json={"dish_id": "D0001", "allergens": []}).status_code == 422
+
+
+def test_an_assistants_token_cannot_drop_a_limit(base_url):
+    headers = {"Authorization": f"Bearer {new_token(base_url)}"}
+    assert httpx.delete(f"{base_url}/api/contract/max_total", headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("body", ['{"budget": 1e400}', '{"budget": NaN}', '{"lat": NaN, "lng": 3}', '{"name": "\\ud800"}',
+                                  '{"name": "a\\u0000b"}', '{"allergens": [' + ", ".join(f'"w{i}"' for i in range(21)) + "]}"])
+def test_odd_input_is_refused_politely(base_url, body):
+    assert httpx.post(f"{base_url}/api/eval/token", content=body).status_code == 422
+
+
+def test_large_bodies_are_refused_and_passwords_not_echoed(base_url):
+    assert httpx.post(f"{base_url}/api/login", content=b"x" * 100_000).status_code == 413
+    bad = httpx.post(f"{base_url}/api/login", json={"email": "not-an-email", "password": "my-secret-pw"})
+    assert bad.status_code == 422 and "my-secret-pw" not in bad.text
+
+
+def test_visitors_behind_one_proxy_do_not_share_a_limit(base_url):
+    codes = [httpx.post(f"{base_url}/api/guest", json={}, headers={"X-Forwarded-For": f"203.0.113.{i}, 10.0.0.1"}).status_code
+             for i in range(22)]
+    assert set(codes) == {201}
