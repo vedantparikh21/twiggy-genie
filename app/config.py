@@ -1,5 +1,10 @@
 """Every tunable number lives here, so none is buried in the logic."""
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")  # never overrides real variables
 
 
 def _database_url() -> str:
@@ -18,5 +23,5 @@ DEFAULT_BUDGET = 500
 LARGE_ORDER_LIMIT = 2000                        # above this we always ask again
 CONFIRMATION_TTL_SECONDS = 300
 MAX_QUANTITY = 20
-EVAL_CLOCK_HOUR = 20                            # test-token users always see 8 PM IST
+EVAL_CLOCK_HOUR = 20                            # test-token and guest users always see 8 PM IST
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
