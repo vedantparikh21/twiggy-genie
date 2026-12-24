@@ -6,43 +6,66 @@ can never talk its way past them.
 import re
 from dataclasses import dataclass
 
+from .hindi import to_latin
+
 ALLERGENS = ("dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish")
 
-_SYNONYMS = {
-    "peanuts": ["peanut"], "groundnut": ["peanut"], "groundnuts": ["peanut"],
-    "moongphali": ["peanut"], "mungfali": ["peanut"],
-    "nut": ["peanut", "tree_nut"], "nuts": ["peanut", "tree_nut"],
-    "tree nut": ["tree_nut"], "tree nuts": ["tree_nut"], "dry fruits": ["tree_nut"],
-    "walnut": ["tree_nut"], "walnuts": ["tree_nut"], "pista": ["tree_nut"], "pistachio": ["tree_nut"],
-    "cashew": ["tree_nut"], "cashews": ["tree_nut"], "almond": ["tree_nut"],
-    "almonds": ["tree_nut"], "kaju": ["tree_nut"], "badam": ["tree_nut"],
-    "milk": ["dairy"], "lactose": ["dairy"], "paneer": ["dairy"], "doodh": ["dairy"],
-    "cheese": ["dairy"], "butter": ["dairy"], "ghee": ["dairy"], "curd": ["dairy"], "dahi": ["dairy"],
-    "wheat": ["gluten"], "maida": ["gluten"],
-    "soya": ["soy"], "soybean": ["soy"],
-    "eggs": ["egg"], "anda": ["egg"],
-    "prawn": ["shellfish"], "prawns": ["shellfish"], "shrimp": ["shellfish"],
-    "crab": ["shellfish"], "shell fish": ["shellfish"], "seafood": ["shellfish"],
-}
+# What people actually say. Keys are singular; plurals are handled in the lookup.
+_SYNONYMS = {word: found for found, words in {
+    ("peanut",): "groundnut, moongphali, mungfali, moongfali, peanut butter, peanut oil",
+    ("peanut", "tree_nut"): "nut",
+    ("tree_nut",): "tree nut, treenut, dry fruit, cashew, kaju, almond, badam, walnut, akhrot, pista, pistachio, "
+                   "hazelnut, pecan, macadamia, brazil nut, pine nut, cashew nut",
+    ("dairy",): "milk, doodh, lactose, casein, whey, paneer, cheese, butter, makhan, ghee, curd, dahi, yogurt, yoghurt, "
+                "cream, malai, khoya, mawa, milk product",
+    ("gluten",): "wheat, gehu, maida, atta, sooji, suji, rava, semolina, barley, rye, bread",
+    ("soy",): "soya, soybean, soya bean, tofu, soy sauce, soya sauce",
+    ("egg",): "anda, ande, mayonnaise, mayo, egg white, egg yolk",
+    ("shellfish",): "shell fish, seafood, prawn, shrimp, crab, lobster, jhinga, crustacean",
+}.items() for word in words.split(", ")}
+
+_NOISE = set("""allergy allergies allergic allergen intolerant intolerance sensitive sensitivity free no none nil na n a an not
+    any all to of the my i am have is are severe mild products product items food contains containing with nothing se hai""".split())
 
 # Higher rank = stricter. Each level allows a subset of the one below it.
 DIET_RANK = {"nonveg": 0, "eggetarian": 1, "veg": 2, "jain": 3}
 
 
-def read_allergens(words) -> tuple[set[str], set[str]]:
-    """Split words into allergens the data tracks and ones it does not.
+def lookup_allergen(phrase: str) -> tuple[str, ...]:
+    """The tracked allergens a word or short phrase stands for, or nothing."""
+    for form in (phrase, phrase.removesuffix("s"), phrase.removesuffix("es")):
+        if form.replace(" ", "_") in ALLERGENS:
+            return (form.replace(" ", "_"),)
+        if form in _SYNONYMS:
+            return _SYNONYMS[form]
+    return ()
 
-    The second set is never dropped silently: see `untracked` in Rules."""
+
+def read_allergens(entries) -> tuple[set[str], set[str]]:
+    """Split what people wrote into allergens the data tracks and words it does not.
+
+    "peanut allergy", "peanuts, milk" and "मूंगफली" must all block dishes, so every entry is searched for known
+    words. Whatever is left over is never dropped silently: see `untracked` in Rules."""
     tracked: set[str] = set()
     untracked: set[str] = set()
-    for word in words or []:
-        key = " ".join(re.sub(r"[^a-z ]", " ", str(word).lower().replace("_", " ")).split())[:40]
-        if key.replace(" ", "_") in ALLERGENS:
-            tracked.add(key.replace(" ", "_"))
-        elif key in _SYNONYMS:
-            tracked.update(_SYNONYMS[key])
-        elif key and key not in ("none", "no", "nil", "na", "nothing"):
-            untracked.add(key)
+    for entry in entries or []:
+        text = to_latin(str(entry).lower())
+        for part in re.split(r"[,;/&+\n]|\b(?:and|or|aur|ya)\b", text):
+            # Only ASCII symbols go: a word in any other script must survive.
+            words = re.sub(r"[\x00-\x60\x7b-\x7f\ud800-\udfff]", " ", part).split()
+            left, i = [], 0
+            while i < len(words):
+                for size in (3, 2, 1):  # longest first: "peanut butter" is peanut, not dairy
+                    if hit := lookup_allergen(" ".join(words[i:i + size])):
+                        tracked.update(hit)
+                        i += size
+                        break
+                else:
+                    if words[i] not in _NOISE:
+                        left.append(words[i])
+                    i += 1
+            if left:
+                untracked.add(" ".join(left)[:40])
     return tracked, untracked
 
 
@@ -98,6 +121,6 @@ def blocked_reasons(dish, rules: Rules) -> list[str]:
     if hits := allergen_violations(dish, rules.allergens):
         reasons.append("contains " + ", ".join(hits))
     for word in sorted(rules.untracked):  # no data, but "Fish Fry" speaks for itself
-        if word.rstrip("s") in dish.name.lower():
+        if len(word) > 2 and word.removesuffix("s") in dish.name.lower():
             reasons.append(f"is named after {word}")
     return reasons
