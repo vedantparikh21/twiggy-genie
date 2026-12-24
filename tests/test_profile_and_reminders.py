@@ -21,6 +21,9 @@ from app.main import create_app
     ("I love fish but it gives me a rash", {"fish"}, ""), ("anything like fish", {"fish"}, ""), ("I don't like mushrooms", {"mushrooms"}, ""),
     ("allergic to spicy food", {"spicy"}, ""), ("allergic to extra masala", {"extra masala"}, ""), ("spicy", {"spicy"}, ""),
     ("mild peanut allergy", {"peanut"}, ""), ("I like spicy food but fish makes me sick", {"spicy fish"}, ""),
+    ("extra masala gives me hives", {"extra masala"}, ""), ("severe reaction to extra masala", {"extra masala"}, ""),
+    ("too much chilli gives me a rash", {"much chilli"}, ""), ("sensitive to too much chilli", {"much chilli"}, ""),
+    ("can't eat spicy, severe reaction", {"spicy"}, ""), ("I am allergic to spicy food so keep it less spicy", {"spicy less spicy"}, ""),
     ("not allergic to fish", {"fish"}, ""), ("sesame", {"sesame"}, ""), ("no chilli", {"chilli"}, ""), ("chilli not too spicy", {"chilli spicy"}, ""), ("less chilli", set(), "less chilli"), ("no salt", {"salt"}, "")])
 def test_a_taste_in_the_allergy_box_is_not_an_allergy(entry, allergies, taste):
     tracked, untracked = read_allergens([entry])
@@ -28,9 +31,28 @@ def test_a_taste_in_the_allergy_box_is_not_an_allergy(entry, allergies, taste):
 
 
 @pytest.mark.parametrize("said", ["not too spicy", "i dont like spicy", "cant eat spicy", "avoid spicy", "not a fan of spicy", "teekha nahi",
-                                  "kam teekha", "teekha kam", "zyada teekha nahi", "mild food please", "nothing too spicy"])
+                                  "kam teekha", "teekha kam", "zyada teekha nahi", "mild food please", "nothing too spicy", "cannot eat spicy food", "can't handle spicy",
+                                  "mujhe teekha pasand nahi hai", "not really spicy", "low spicy", "avoid too spicy", "can't eat too much spicy"])
 def test_not_liking_spice_is_never_read_as_liking_it(said):
     assert (wish.read(said).min_spice, wish.read(said).max_spice) == (None, 2)
+
+
+@pytest.mark.parametrize("said", ["kuch spicy kam price mein", "teekha kam paise mein chahiye", "I don't hate spicy", "something spicy"])
+def test_wanting_spice_is_never_read_as_not_liking_it(said):
+    assert (wish.read(said).min_spice, wish.read(said).max_spice) == (3, None)
+
+
+@pytest.mark.parametrize("said,allergens", [("chicken allergy", ["chicken"]), ("I have a rice allergy", ["rice"]), ("chicken se allergy hai", ["chicken"]),
+                                            ("no rice allergy", []), ("chicken biryani, no allergies", [])])
+def test_an_allergy_to_something_that_is_also_a_dish(said, allergens):
+    assert wish.read(said).allergens == allergens
+
+
+def test_a_dish_named_after_an_allergy_is_blocked_even_when_it_was_in_the_cart_first(make_user):
+    user = make_user(diet="nonveg", city="Chennai", budget=5000)
+    fish = next(d for h in search.search(user, query="fish fry").results for d in h.dishes)
+    orders.add_to_cart(user, fish.dish_id)
+    assert orders.preview_order(user, exclude_allergens=["I love fish but it gives me a rash"]).status == "blocked"
 
 
 def test_a_taste_never_asks_for_approval_and_only_changes_the_order_of_results(make_user):
@@ -52,6 +74,8 @@ def test_a_taste_does_not_overrule_cheapest(make_user):
 def test_an_allergy_in_the_taste_box_is_an_allergy(make_user):
     user = make_user(diet="veg", taste="allergic to peanuts and sesame, not too spicy")
     assert (user.allergens, user.untracked_allergens) == (["peanut"], ["sesame"])
+    for taste, found in (("chicken allergy", ["chicken"]), ("mild, but fish makes me sick", ["fish"]), ("not allergic to nuts, mild", []), ("I love fish", [])):
+        assert make_user(diet="veg", taste=taste).untracked_allergens == found, taste
 
 
 def test_a_stored_allergy_is_never_read_a_second_time():
@@ -120,7 +144,8 @@ def test_reminders_are_private_and_can_be_stopped(monkeypatch):
     ("ping me when khichdi or idli is available", (["khichdi", "idli"], "")),
     ("tell me what is available", None), ("tell me which desserts are available right now", None), ("tell me if khichdi is available", None),
     ("tell me once more what is in my cart", None), ("tell me a good dessert for after dinner", None), ("remind me what is in my cart", None),
-    ("remind me when my order arrives", None), ("notify me when my order is back on track", None), ("khichdi please", None), ("is khichdi available?", None)])
+    ("remind me when my order arrives", None), ("notify me when my order is back on track", None), ("khichdi please", None), ("is khichdi available?", None),
+    ("remind me when Sweet Point opens", None), ("tell me when the restaurants open", None), ("notify me if there are any nuts in it", None)])
 def test_what_counts_as_asking_for_a_reminder(text, expected):
     assert reminders.read(text, ["idli, no peanuts", "ok"]) == expected
 
@@ -204,6 +229,27 @@ def test_an_order_beside_a_reminder_is_not_lost(chat, monkeypatch):
     assert "Idli" in chat.get("/api/cart").json()["lines"][0]["name"] and chat.waiting() == []
 
 
+def test_an_edit_beside_a_reminder_is_not_lost(chat, monkeypatch):
+    at(monkeypatch, 12)
+    chat.say("idli sambar")
+    quantity = lambda: [x["quantity"] for x in chat.get("/api/cart").json()["lines"]]
+    chat.say("make it two and ping me when pizza is available")
+    assert quantity() == [2]
+    chat.say("stop reminding me and make it three")
+    assert quantity() == [3]
+    chat.say("yes")
+    chat.say("cancel my order and ping me when pizza is available")
+    assert chat.get("/api/orders").json()[0]["status"] == "CANCELLED"
+
+
+def test_nobody_is_told_to_say_yes_to_a_blocked_receipt(chat, monkeypatch):
+    at(monkeypatch, 12)
+    chat.say("paneer biryani")
+    said = chat.say("I am allergic to dairy, ping me when pizza is available")
+    assert '"status": "blocked"' in said and "Say yes" not in said and "unsafe" in said
+    assert '"type": "order"' not in chat.say("yes")
+
+
 def test_a_closed_restaurant_is_called_closed(chat, monkeypatch):
     at(monkeypatch, 4)
     said = chat.say("Urban Kitchen 14 khichdi")
@@ -241,7 +287,7 @@ def test_a_database_from_before_these_features_is_upgraded(tmp_path, monkeypatch
     db.Base.metadata.create_all(old)
     with old.begin() as conn:
         row = {"diet": "veg", "allergens": [], "budget": 500, "city": "Pune", "address": "", "lat": 18.5, "lng": 73.8, "is_eval": False}
-        for name, saved in (("a", ["but too spicy"]), ("b", ["extra masala", "sesame"]), ("c", ["love fish but it gives me rash"])):
+        for name, saved in (("a", ["but too spicy"]), ("b", ["extra masala", "sesame"]), ("c", ["love fish but it gives me rash"]), ("d", ["too much masala"])):
             conn.execute(db.User.__table__.insert(), {**row, "name": name, "untracked_allergens": saved})
         conn.execute(text("ALTER TABLE users DROP COLUMN taste"))
         conn.execute(text("DROP TABLE reminders"))
@@ -251,7 +297,7 @@ def test_a_database_from_before_these_features_is_upgraded(tmp_path, monkeypatch
     with old.connect() as conn:
         assert conn.scalar(text("SELECT count(*) FROM restaurants")) == 120
         users = {n: (saved, taste) for n, saved, taste in conn.execute(select(db.User.name, db.User.untracked_allergens, db.User.taste))}
-    assert users == {"a": ([], "not too spicy"), "b": (["extra masala", "sesame"], ""), "c": (["love fish but it gives me rash"], "")}
+    assert users == {"a": ([], "not too spicy"), "b": (["extra masala", "sesame"], ""), "c": (["love fish but it gives me rash"], ""), "d": (["too much masala"], "")}
     old.dispose()
 
 

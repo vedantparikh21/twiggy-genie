@@ -413,3 +413,15 @@ def test_a_swap_is_pointed_at_the_same_restaurant(genie):
     place = genie.cart()["restaurant_name"]
     genie("swap it for something less spicy", "Ok.")
     assert f'Search with query "{place}"' in genie.script.seen[0][0][0]["content"]
+
+
+@pytest.mark.parametrize("said", ["anything but chinese, under 300", "I don't want anything sweet, get me something under 200"])
+def test_a_cuisine_the_user_does_not_want_is_never_searched_for(genie, said):
+    events = genie(said, [("search_restaurants", {"max_price": 200})], "Here are some.")
+    assert "cuisine" not in next(e for e in events if e["type"] == "tool")["args"]
+
+
+def test_a_swap_is_not_called_a_miss():
+    cart = {"restaurant_id": "R001", "lines": [{"name": "Veg Hakka Noodles"}]}
+    assert not agent._swapped("swap the paneer for something less spicy", "Swapped it for Veg Hakka Noodles.", cart)
+    assert agent._swapped("prawn curry", "Added Fish Fry.", {"restaurant_id": "R001", "lines": [{"name": "Fish Fry"}]})

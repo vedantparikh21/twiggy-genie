@@ -42,6 +42,13 @@ def asks_to_stop(text: str) -> bool:
     return _STOP.search(_clean(text)) is not None
 
 
+def cut_stop(text: str) -> tuple[str, str]:
+    """("stop reminding me about khichdi", everything else the message says)."""
+    t = _clean(text)
+    m = re.search(_STOP.pattern + r"(?: (?:me|us)\b)?(?: (?:about|for|of|when|if|once|\d+ times)\b.*?(?=[,.;!?]| and | but |$))?", t)
+    return m[0], f"{t[:m.start()]} {t[m.end():]}".strip(" ,.")
+
+
 def read(text: str, earlier: list[str] = ()) -> tuple[list[str], str] | None:
     """(dishes to watch, everything else the message says), or None if it asks for no reminder. The dishes are those in
     the "when ... is available" part, else one named beside it, else one from the user's last messages."""
@@ -51,6 +58,10 @@ def read(text: str, earlier: list[str] = ()) -> tuple[list[str], str] | None:
         return None
     rest = f"{t[:m.start()]} {t[m.end():]}".strip(" ,.")
     parts = [g for g in reversed(m.groups()) if g]
+    if parts and not basic.wanted_words(search._named_restaurants(parts[0], "")[2]) and (
+            any(search._named_restaurants(parts[0], "")[:2])
+            or re.search(r"\b(?:restaurants?|places?|kitchens?|in (?:it|this|that|them))\b", parts[0])):
+        return None  # "when Dosa Junction opens", "if there are nuts in it": not about a dish
     for part in parts:
         if dishes := [d for x in re.split(r"\b(?:or|and|ya|aur)\b", part) if (d := basic.wanted_words(x))]:
             return list(dict.fromkeys(dishes)), rest

@@ -1,5 +1,6 @@
 """Tables. The catalogue is seeded once; everything a user owns carries user_id."""
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -7,7 +8,6 @@ from sqlalchemy import JSON, ForeignKey, String, create_engine, event, func, ins
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .config import DATABASE_URL
-from .guard import tastes_in
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -152,7 +152,7 @@ def init_db() -> None:
             conn.execute(text("ALTER TABLE users ADD COLUMN taste VARCHAR NOT NULL DEFAULT ''"))
             for user_id, saved in conn.execute(select(User.id, User.untracked_allergens)).all():
                 # The old reader stored "not allergy but not too spicy" as the allergy "but too spicy".
-                real = [a for a in saved or [] if not ({"too", "but"} & set(a.split()) and tastes_in([a]))]
+                real = [a for a in saved or [] if not re.fullmatch(r"(?:but|just|only) too spicy(?: please)?", a)]
                 if real != (saved or []):
                     conn.execute(update(User).where(User.id == user_id).values(untracked_allergens=real, taste="not too spicy"))
         if conn.scalar(select(func.count()).select_from(Restaurant)):

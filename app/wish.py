@@ -136,7 +136,10 @@ def _allergies(t: str) -> set[str]:
         if re.search(rf"\b{word}\b", t):
             found.add(allergen)
     for m in re.finditer(r"\b([a-z]{3,})\s+(?:(?:se|ki|ka|ke)\s+)?allerg(?:y|ic)\b", t):  # "sesame allergy"
-        if m[1] not in _NOT_ALLERGENS and not lookup_allergen(m[1]) and (m[1] in _ODD_ALLERGENS or m[1] not in _dish_words()):
+        # "chicken allergy" counts, though chicken is a dish. "No rice allergy" and "one dosa, allergy hai peanut se" do not.
+        only_a_dish = m[1] in _dish_words() - _ODD_ALLERGENS and (
+            t[:m.start()].endswith("no ") or re.match(r"\s*hai [a-z ]{3,30} se\b", t[m.end():]))
+        if m[1] not in _NOT_ALLERGENS and not lookup_allergen(m[1]) and not only_a_dish:
             if re.match(r"\s*(?:$|[.,;!?]|please|hai|hoon|and|aur|so)", t[m.end():]) and "allergy" in m[0]:
                 found.add(m[1])
     found.update(w for w in re.findall(r"([\u0900-\u097F]+) se al+erg", t) if w not in ("चीज", "चीज़", "इस", "उस", "इन", "किसी"))
@@ -215,10 +218,11 @@ def read(text: str) -> Wish:
         wish.diet = "eggetarian"  # the mildest diet without meat; the assistant can still choose stricter food
     wish.allergens = sorted(allergens)
 
-    if re.search(r"\b(?:less|not (?:too |so |very |much |too much )?|non|kam|no|nothing(?: too| very)?|avoid(?:ing)?|hate|dislike|not a fan of)[\s-]*(?:spicy|spice|teekha|mirchi)\b|\bmild\b"
-                 r"|\b(?:spicy|teekha|tikha|mirchi) (?:thoda )?kam\b"
-                 r"|(?:n't|\bdont|\bcant|\bnot) (?:want|like|eat|make|need|have|send|give)(?: (?:me|it|them|that|this|anything|something|any|too|very|so)){0,3} (?:spicy|spice)\b"
-                 r"|\b(?:spicy|teekha|tikha|mirchi) (?:(?:bilkul|khana|bhi|zyada) )?(?:nahi|nahin|mat)\b", t):
+    if re.search(r"\b(?:less|not (?:too |so |very |much |too much |really |that )?|non|kam|low|no|nothing(?: too| very)?|not a fan of"
+                 r"|(?<!n't )(?<!dont )(?<!not )(?<!never )(?:avoid(?:ing)?|hate|dislike)(?: too| very| so| much){0,2})[\s-]*(?:spicy|spice|teekha|mirchi)\b|\bmild\b"
+                 r"|\b(?:spicy|teekha|tikha|mirchi) (?:thoda )?kam\b(?!\s+(?:price|daam|dam|paise|paisa|budget|rate|cost|time|samay|rupaye|oil|tel|mat|nahi)\b)"
+                 r"|(?:n't|\bdont|\bcant|\bcannot|\bnot) (?:want|like|eat|make|need|have|send|give|handle|take|tolerate|stand)(?: (?:me|it|them|that|this|anything|something|any|too|very|so|much)){0,3} (?:spicy|spice)\b"
+                 r"|\b(?:spicy|teekha|tikha|mirchi) (?:(?:bilkul|khana|bhi|zyada|pasand) )?(?:nahi|nahin|mat)\b", t):
         wish.max_spice = 2
     elif re.search(r"\b(?:spicy|teekha|tikha|chatpata|mirchi)\b", t):
         wish.min_spice = 3

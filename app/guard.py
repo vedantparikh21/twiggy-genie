@@ -34,13 +34,16 @@ _NOISE = set("""but except too so just only please very really else such anythin
     any all to of the my i am have is are severe mild products product items food foods contains containing with nothing se hai hoon mujhe par lekin chahiye
     like love prefer enjoy dislike hate avoid avoiding eat eating cant can cannot never without other thing things that this know keep me for fan
     give gives make makes sick rash hives reaction upsets stomach because""".split())
-# A taste is made of these words and nothing else. One unknown word, or any doubt, and the entry stays an allergy.
+# A taste is default-deny: every word must be on these lists. One other word ("rash", "mushrooms") and it stays an allergy.
 _HOW = set("spicy spice spiciness teekha tikha mild light oily crispy crunchy tangy salty sweet sour hot".split())
 _WHAT = set("oil salt sugar masala spices mirchi chilli".split())  # these can be real allergies: "no chilli" stays one
-_LESS = {"less", "kam", "low"}
-_MUCH = _LESS | set("mild light too much extra more zyada thoda little bit medium".split())
+_LESS = {"less", "kam", "low", "mild"}
+_MUCH = _LESS | set("light too much extra more zyada thoda little bit medium".split())
 _NEVER = set("no not nothing dont cant cannot never without nahi nahin avoid avoiding hate dislike".split())
-_FEEL = _NEVER | {"like", "love", "prefer", "enjoy"}
+_FEEL = _NEVER | {"like", "love", "prefer", "enjoy", "pasand"}
+_TASTE_TALK = _HOW | _WHAT | _MUCH | _FEEL | set("""but just only please i am m a of fan do can eat want take have handle food foods keep it
+    very so really any my me main mujhe hai hoon par lekin chahiye khana is with for""".split())
+_ILL = re.compile(r"al+erg|intoleran|sensitiv|reaction|rash|hives|sick|upset")
 
 # Higher rank = stricter. Each level allows a subset of the one below it.
 DIET_RANK = {"nonveg": 0, "eggetarian": 1, "veg": 2, "jain": 3}
@@ -56,9 +59,9 @@ def lookup_allergen(phrase: str) -> tuple[str, ...]:
     return ()
 
 
-def _is_taste(said: list[str], left: list[str], allergic: bool, part_allergic: bool) -> bool:
+def _is_taste(said: list[str], ill: bool) -> bool:
     words = set(said)
-    if not set(left) <= _HOW | _WHAT | _MUCH or part_allergic and not words & _LESS or allergic and not words & (_LESS | {"mild"}):
+    if not words <= _TASTE_TALK or ill and not words & _LESS:  # "peanut allergy, less spicy" still holds a taste
         return False
     for i, word in enumerate(said):  # "less chilli" and "mirchi kam" are tastes; "chilli, not too spicy" names an allergy
         if word in _WHAT and not (i and said[i - 1] in _MUCH - {"too"} or said[i + 1:] in (["kam"], ["zyada"])):
@@ -76,11 +79,12 @@ def _read(entries) -> tuple[set[str], set[str], list[str]]:
         for part in re.split(r"[,;/&+\n]|\b(?:and|or|aur|ya)\b", text):
             # Only ASCII symbols go: a word in any other script must survive.
             words = re.sub(r"[\x00-\x60\x7b-\x7f\ud800-\udfff]", " ", part).split()
-            said, left, i = [], [], 0
+            said, left, i, named = [], [], 0, False
             while i < len(words):
                 for size in (3, 2, 1):  # longest first: "peanut butter" is peanut, not dairy
                     if hit := lookup_allergen(" ".join(words[i:i + size])):
                         tracked.update(hit)
+                        named = True
                         i += size
                         while said and said[-1] in _NEVER:  # the "no" of "no peanuts" is used up
                             said.pop()
@@ -90,8 +94,10 @@ def _read(entries) -> tuple[set[str], set[str], list[str]]:
                     if words[i] not in _NOISE:
                         left.append(words[i])
                     i += 1
-            if _is_taste(said, left, "allerg" in text, "allerg" in part):
-                taste = re.sub(r"^(?:(?:but|just|only|please|par|lekin|allergy)\s+)+", "", " ".join(said))
+            if named and _ILL.search(part):  # "mild peanut allergy, less spicy": that allergy is taken care of
+                said = [w for w in said if not _ILL.match(w) and w not in ("to", "mild")]
+            if _is_taste(said, _ILL.search(text) is not None):
+                taste = re.sub(r"^(?:(?:but|just|only|please|par|lekin|hai)\s+)+", "", " ".join(said))
                 tastes.append(taste if "too" not in said or set(said) & (_NEVER | _LESS) else f"not {taste}")
             elif left:
                 untracked.add(" ".join(left)[:40])
@@ -105,6 +111,10 @@ def read_allergens(entries) -> tuple[set[str], set[str]]:
     words. Whatever is left over is never dropped silently: see `untracked` in Rules. Read free text only once:
     "allergic to extra masala" is stored as "extra masala", which on its own would look like a taste."""
     return _read(entries)[:2]
+
+
+def says_ill(text: str) -> bool:
+    return _ILL.search(_NO_ALLERGY.sub(" ", re.sub(r"n['’]t\b", "nt", to_latin(text.lower())))) is not None
 
 
 def tastes_in(entries) -> list[str]:
@@ -157,13 +167,18 @@ def allergen_violations(dish, allergens) -> list[str]:
     return sorted(present & set(allergens))
 
 
+def named_after(dish, untracked) -> list[str]:
+    """No data on fish, but "Fish Fry" speaks for itself."""
+    words = {w for entry in untracked for w in ([w for w in entry.split() if w not in _NOISE | _TASTE_TALK] or [entry])}
+    return sorted(w for w in words if len(w) > 2 and w.removesuffix("s") in dish.name.lower())
+
+
 def blocked_reasons(dish, rules: Rules) -> list[str]:
     reasons = []
     if diet := diet_violation(dish, rules.diet):
         reasons.append(diet)
     if hits := allergen_violations(dish, rules.allergens):
         reasons.append("contains " + ", ".join(hits))
-    for word in sorted(rules.untracked):  # no data, but "Fish Fry" speaks for itself
-        if len(word) > 2 and word.removesuffix("s") in dish.name.lower():
-            reasons.append(f"is named after {word}")
+    if names := named_after(dish, rules.untracked):
+        reasons.append("is named after " + ", ".join(names))
     return reasons

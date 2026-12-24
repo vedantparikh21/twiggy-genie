@@ -1,5 +1,7 @@
 """Creating users and editing profiles."""
 import math
+import re
+
 from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
@@ -8,7 +10,7 @@ from . import config
 from .catalog import catalog
 from .db import Cart, Session, User
 from . import wish
-from .guard import normalise_diet, read_allergens, stricter_diet, tastes_in
+from .guard import normalise_diet, read_allergens, says_ill, stricter_diet, tastes_in
 
 _CITY_ALIASES = {"bangalore": "Bengaluru", "bombay": "Mumbai", "new delhi": "Delhi", "madras": "Chennai"}
 
@@ -64,7 +66,8 @@ def _fields(profile: Profile, saved=()) -> dict:
     entries = [a for a in data["allergens"] if a not in saved]
     # People mix up the two boxes. An allergy in the taste box is an allergy, and the other way round.
     in_taste = wish.read(data["taste"])
-    tracked, untracked = read_allergens([*entries, *in_taste.allergens])
+    ill = [part for part in re.split(r"[,;.\n]|\b(?:but|lekin|par)\b", data["taste"], flags=re.I) if says_ill(part)]
+    tracked, untracked = read_allergens([*entries, *in_taste.allergens, *ill])
     untracked |= kept
     data["diet"] = stricter_diet(data["diet"], in_taste.diet)
     moved = [taste for taste in tastes_in(entries) if taste not in data["taste"]]

@@ -11,7 +11,7 @@ from . import config, geo, schemas
 from .catalog import catalog
 from .contract import HEALTH, clear_cart, describe, load_cart, pin, remember, rules_for, void_confirmations
 from .db import Cart, Confirmation, Order, Session, now
-from .guard import allergen_violations, blocked_reasons, diet_violation
+from .guard import allergen_violations, blocked_reasons, diet_violation, named_after
 
 
 class Refusal(Exception):
@@ -119,7 +119,7 @@ def _checks(user, cart: Cart, view: schemas.CartOut) -> list[schemas.Check]:
     check("open", is_open, f"{restaurant.name} is {'open and delivers' if is_open else 'not delivering'} in {user.city}")
     bad = [d.name for d in dishes if diet_violation(d, rules.diet)]
     check("diet", not bad, f"not {rules.diet}: {', '.join(bad)}" if bad else f"every dish is {rules.diet}-safe")
-    bad = [d.name for d in dishes if allergen_violations(d, rules.allergens)]
+    bad = [d.name for d in dishes if allergen_violations(d, rules.allergens) or named_after(d, rules.untracked)]
     check("allergens", not bad, f"unsafe: {', '.join(bad)}" if bad else
           f"free of {', '.join(sorted(rules.allergens))}" if rules.allergens else "no tracked allergies listed")
     if (limit := said.get("max_total")) is not None:

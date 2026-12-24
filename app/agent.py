@@ -286,9 +286,12 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     if wanted != text:
                         wished = wish.read(wanted)
             if reminder and not wanted:
-                if pending and (await turn.call("preview_order"))[0]:  # their "yes" may have been about the ping
-                    said = "Nothing is ordered yet: your receipt is still waiting. Say yes to order it."
                 typed_yes = wish.asks_only_to_order(reminder)
+                if pending and (await turn.call("preview_order"))[0]:  # their "yes" may have been about the ping
+                    typed_yes = typed_yes and turn.preview["status"] == "ready"
+                    problems = "; ".join(c["detail"] for c in turn.preview["checks"] if not c["passed"] and c["severity"] != "warning")
+                    said = "Nothing is ordered yet: your receipt is still waiting. Say yes to order it." if typed_yes else \
+                        "Nothing is ordered yet" + (f", and your receipt needs a change: {problems}." if problems else ".") + _how_to_order(turn.preview)
             elif wanted:
                 try:
                     async for event in _think(turn, user, chat, wanted, usage, wished):
@@ -358,17 +361,26 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     yield {"type": "done", **usage, "tool_calls": turn.calls, "ms": round((time.monotonic() - started) * 1000)}
 
 
+def _still_asks(rest: str) -> bool:
+    """Is there a request beside the reminder that names no dish: "make it two", "cancel my order", "something spicy"?"""
+    also = wish.read(rest)
+    return bool(also.quantity or also.min_spice or also.max_spice
+                or re.search(r"\b(?:cancel|remove|delete|hata\w*|swap|replace|change|track|where|show|add|make it)\b", rest))
+
+
 def _remind(user, chat: dict, text: str) -> tuple[str, str]:
     """Reminders are set in code. Returns what to say about them, and what is left for Genie to do: "order a dosa now
     and ping me when khichdi is available" is both. A dish that is open right now needs no ping, just an order."""
     if reminders.asks_to_stop(text):
-        reminders.stop_said(user, text)
-        return "Done, no more pings.", ""
+        about, rest = reminders.cut_stop(text)
+        rest = rest if _still_asks(rest) or basic.wanted_words(rest) and re.search(r"\b(?:get|give|bring|send|find|order)\b", rest) else ""
+        reminders.stop_said(user, about if rest else text)
+        return "Done, no more pings.", rest
     asked = reminders.read(text, [m["content"] for m in chat["messages"][-12:] if m["role"] == "user"])
     if not asked:
         return "", text
     dishes, rest = asked
-    rest = rest if basic.wanted_words(rest) or basic.cuisine_in(rest) else ""
+    rest = rest if basic.wanted_words(rest) or basic.cuisine_in(rest) or _still_asks(rest) else ""
     if not dishes[0]:
         return "Which dish should I watch for? Say, for example, \"remind me when khichdi is available\".", rest
     said, helped = [], False
@@ -384,15 +396,23 @@ def _remind(user, chat: dict, text: str) -> tuple[str, str]:
     return " ".join(said) + ("" if helped or rest else " Shall I find the closest thing we do have?"), rest
 
 
+def _wanted_cuisine(text: str) -> str | None:
+    """The cuisine someone asks for. "Anything but chinese" or "swap the dessert" names one they do not want."""
+    t = to_latin(text.lower().replace("’", "'"))
+    unsure = re.search(r"\b(?:no|not|dont|nahi|nahin|mat|without|except|but|other than|avoid|bina|swap|replace|instead|change|remove|badal\w*)\b|n't\b", t)
+    return None if unsure else basic.cuisine_in(t)
+
+
 def _swapped(text: str, said: str, cart: dict) -> bool:
     """The user named a dish, something else went into the cart, and Genie did not say so."""
-    asked = search._words(basic.dish_words(text))
+    # "swap the paneer for something milder": the paneer is what they do not want
+    asked = search._words(basic.dish_words(re.sub(r"\b(?:swap|replace|change)\b.*?(?=\b(?:for|with|to|by)\b|$)", " ", text.lower())))
     admitted = re.search(r"\b(?:no|not|none|nothing|unavailable|instead|closest|nearest|nahi|nahin)\b|n't\b", to_latin(said.lower()))
     if admitted:
         return False
     if asked:
         return not any(asked <= search._words(x["name"]) for x in cart["lines"])
-    cuisine = basic.cuisine_in(text)
+    cuisine = _wanted_cuisine(text)
     return bool(cuisine) and catalog().restaurants[cart["restaurant_id"]].cuisine != cuisine
 
 
@@ -433,7 +453,7 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
     about_this = re.search(r"\b(?:it|this|that)\b[^?]*\?", text.lower())  # "is it spicy?" is a question, not a wish
     must_act = not about_this and bool(
         basic.dish_words(text) or wished.clauses() or wished.min_spice or wished.max_spice)
-    cuisine = basic.cuisine_in(text)
+    cuisine = _wanted_cuisine(text)
     cart = await run_in_threadpool(orders.view_cart, user)
     if cart.lines and re.search(r"\b(?:swap|replace|instead|change|badal\w*)\b", text.lower()):
         state += f"\nThis changes the cart. Search with query \"{cart.restaurant_name}\" first: a swap must come from the same restaurant."
