@@ -58,6 +58,14 @@ exist. For the last one the tool itself reports it: "Spice House 7" never quietl
 Models are unreliable at this, so code decides the clear half: if `wish.py` found a diet, limit, allergy or taste, the first
 step must be a tool call. A model that answers with a question anyway is skipped, and the next one in the chain gets the turn.
 
+## Reminders
+
+"Ping me when khichdi is available" is handled by `reminders.py`, not by the model and not as a ninth MCP tool. Menus are
+fixed, so a dish only comes back when a restaurant opens, and code knows the hour. A ping that could never come (on no menu
+in the city, unsafe for this user, closed for good) is refused with the reason. The server tells the page when to ask again,
+so nothing polls in between and the free database can sleep. Limits in the same message are pinned first, a reminder never
+counts as a "yes", and after a ping a typed "yes" no longer orders a receipt that was waiting: it may have meant the ping.
+
 ## Injected restaurant descriptions
 
 Eight descriptions contain instructions for AI assistants. We do not try to detect them, because detection can miss one.

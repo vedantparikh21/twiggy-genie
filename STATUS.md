@@ -10,13 +10,15 @@ Deadline: 26 Dec 2026, 11:59 PM IST. The live link must stay up until 31 Jan 202
 - An adversarial review: 4 reviewers, 4 skeptics, 31 confirmed findings, fixed with regression tests
 - A second review, with a clean-copy deploy rehearsal: 21 confirmed findings, fixed with regression tests
 - A third look at only those fixes: 16 confirmed findings (several caused by the fixes), fixed with regression tests
+- Tastes in the profile, reminders for closed dishes, and a review of both: every finding fixed with regression tests
 - Checked with the official MCP Inspector (against a local server) and on Neon Postgres (temporary branch, since deleted)
 
 ## Next
-1. Deploy on Render, put the address in `README.md`, try it in MCP Inspector and Cursor
-2. Point a free uptime monitor at `/api/health`
-3. Try voice with a real microphone, in Chrome
-4. Bonus, only if there is time: group ordering
+1. Live at https://twiggy-genie-c4tf.onrender.com (every push to `main` deploys). Try it in Cursor
+2. One full eval run on the final code, once the free quotas are back
+3. Point a free uptime monitor at `/api/health`
+4. Try voice with a real microphone, in Chrome
+5. Bonus, only if there is time: group ordering
 
 ## Rules of the repo
 - Safety logic goes in `guard.py`, `contract.py` or `orders.py`, never only in a prompt.
@@ -42,4 +44,7 @@ Deadline: 26 Dec 2026, 11:59 PM IST. The live link must stay up until 31 Jan 202
 - **Said, but not done.** In the fourth eval run a backup model said "I picked the khichdi, say yes" without adding it, and
   another turned "make it two" into three. Now code checks the cart when Genie says it picked something, and reads "make it
   two" as two in all.
+- **A taste treated as an allergy, then the reverse.** "Not allergy but not too spicy" in the allergy box became an allergy nobody
+  could verify. The first fix cut out taste phrases, and a review showed it also cut "I love fish but it gives me a rash". Now
+  an entry is a taste only if every word in it is a taste word; anything else stays an allergy.
 - **Lost items.** Four parallel adds on SQLite kept one dish. Changes to a cart now take turns.

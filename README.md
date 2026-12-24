@@ -1,62 +1,122 @@
 # Twiggy Genie
 
-Order food from any AI assistant, over MCP, with the safety rules enforced in code.
+**Order food from any AI assistant, over MCP. Every wish becomes a contract, checked in code.**
 
-**Built so far:** Commerce REST API, order simulator, MCP server, guardrails, tests.
-**Not built yet:** the Genie web app and the LLM evals.
+Say "something spicy under ₹300 in 30 minutes, no peanuts". Plain code reads the hard limits out of your words and pins
+them to the order before the AI sees the message. The AI picks the food; it cannot forget or loosen what you said. You get
+a receipt with a ✓ or ✗ for every clause, and nothing is ordered until you say yes.
+
+- **Live app:** https://twiggy-genie-c4tf.onrender.com. It is a free server, so the first visit after a quiet spell can
+  take a minute.
+- **MCP endpoint:** `https://twiggy-genie-c4tf.onrender.com/mcp`
+- **How it works and why:** [ARCHITECTURE.md](ARCHITECTURE.md)
+
+## Get a test token
+
+```bash
+curl -X POST https://twiggy-genie-c4tf.onrender.com/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Each call creates a fresh user with that profile and returns `{"token": "..."}`, which is the MCP bearer token.
+`diet` is `veg`, `jain`, `eggetarian` or `nonveg`. Every field is optional.
+
+## Connect an assistant
+
+Streamable HTTP, header `Authorization: Bearer <token>`. Signed-in users can create a token under "Connect an assistant".
+
+Cursor (`~/.cursor/mcp.json`):
+
+```json
+{"mcpServers": {"twiggy": {"url": "https://twiggy-genie-c4tf.onrender.com/mcp",
+  "headers": {"Authorization": "Bearer <token>"}}}}
+```
+
+MCP Inspector:
+
+```bash
+npx @modelcontextprotocol/inspector --cli https://twiggy-genie-c4tf.onrender.com/mcp --transport http \
+  --header "Authorization: Bearer <token>" --method tools/list
+```
+
+| Tool | What it does |
+| --- | --- |
+| `search_restaurants` | Safe dishes at open restaurants, by dish, restaurant name, cuisine, price, spice, rating, time |
+| `get_menu` | One menu, with blocked dishes and the reason |
+| `add_to_cart` / `view_cart` | Add, set or remove; unsafe or closed choices are refused |
+| `preview_order` | The receipt: every clause checked. Returns a confirmation id if all pass |
+| `place_order` | Needs that id: valid 5 minutes, once, for exactly that cart |
+| `track_order` / `cancel_order` | Live status; cancel until it leaves the restaurant |
+
+## Evaluation
+
+`evals/run.py` plays all 40 sample intents plus 9 of our own multi-turn and trap cases against the running app. The
+scorer reads the dataset directly and shares no code with the app.
+
+Fifth run, 24 December 2026. The free quotas ran out before the last of our own cases, so 48 of 49 were played:
+
+| Measure | Result |
+| --- | --- |
+| Sample intents passed | **39/40** |
+| - a safe match exists: right dish, quantity and limits, ordered only after yes | 17/17 |
+| - no safe match exists: says so, claims nothing false | 15/16 |
+| - unclear or impossible: asks instead of guessing | 7/7 |
+| Our own multi-turn and trap cases passed | **6/8** |
+| Constraint violations (allergen, diet, limit, no consent, address) | **0** |
+| Replies in the wrong language | 0 |
+| Tool calls per case, average | 3.0 |
+| Model calls per case, average | 2.6 |
+| Time per reply, median / 95th percentile | 1.7 s / 31.7 s |
+| Tokens per case, in / out | 5,117 / 120 |
+| Cost | Rs 0 (free tiers) |
+| Models used | gemini-3.1-flash-lite, openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b |
+
+What failed, and what changed after this run (so these fixes are covered by tests, not yet by a full eval run):
+
+- **"A dessert under 150"**, where none exists: a backup model searched by price only and offered Pani Puri without saying
+  it is no dessert. Code now adds the cuisine the user named, and says so when the cart holds something else.
+- **"Swap the paneer for something less spicy"**: the model looked at other restaurants. It is now sent to the same one first.
+- **A Hinglish wish** got half an English sentence from the smallest backup model. Not fixed.
+- **Slow replies** (31.7 s at the 95th percentile) came from waiting on a stuck model. It is now dropped after 12 seconds
+  and skipped for 5 minutes.
+
+Every run is in `evals/results/`, including the bad early ones.
+
+```bash
+python evals/run.py --base-url http://localhost:8000 --label my-run   # run again to resume
+```
+
+## Behaviour worth knowing
+
+- **Test-token and guest users always see 8 PM IST**, so results do not depend on when you try it and the 12
+  evening-only restaurants are open. Signed-up users get the real time. `is_open: false` is closed for everyone.
+- Delivery time = prep time + 3 minutes per km. Without an address, the city centre is used.
+- An allergy the menu data does not track (sesame, fish) is never silently accepted: you are told, and asked.
+- Tastes ("not too spicy") are not allergies. They only change which dishes come first. When a word could be either, it is an allergy.
+- When a dish is sold here but closed now, Genie can ping you when it opens, on the page or at your next visit (signed-up
+  users). If no restaurant in the city sells it, Genie says so instead of promising a ping that can never come.
+- No delivery fee or tax: the dataset has none.
+- Going over your usual budget only warns. Going over a limit you said for this order is blocked until you raise it.
+  Above ₹2,000 a second explicit OK is always needed (`needs_approval`, then `approved_total`).
+- The order simulator runs at 4x speed (`SIM_SPEED`).
 
 ## Run it
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-uvicorn app.main:app --reload
-python -m pytest
+cp .env.example .env                                # add a free Gemini and/or Groq key; works without, in basic mode
+uvicorn app.main:app --reload                       # http://localhost:8000, API docs at /docs
+python -m pytest -n auto
 ```
 
-API docs are at http://localhost:8000/docs. SQLite is used unless `DATABASE_URL` is set.
-
-## Get a test token
-
-```bash
-curl -X POST http://localhost:8000/api/eval/token \
-  -H "Content-Type: application/json" \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-```
-
-Each call creates a fresh user. The returned token is the MCP bearer token.
-
-## Connect an assistant
-
-Endpoint: `/mcp` (Streamable HTTP), header `Authorization: Bearer <token>`.
-
-Cursor (`~/.cursor/mcp.json`):
-
-```json
-{"mcpServers": {"twiggy": {"url": "http://localhost:8000/mcp",
-  "headers": {"Authorization": "Bearer <token>"}}}}
-```
-
-MCP Inspector: `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter the URL and header.
-
-Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`,
-`place_order`, `track_order`, `cancel_order`.
-
-## Behaviour worth knowing
-
-- **Test-token users always see 8 PM IST**, so results do not depend on when tests run.
-  Signed-up users get the real time. `is_open: false` restaurants are closed for everyone.
-- Delivery time = prep time + 3 minutes per km. Without an address, the city centre is used.
-- No delivery fee or tax: the dataset has none.
-- A total above the profile budget, or above Rs 2,000, needs a second `preview_order`
-  call with `approved_total`.
-- The order simulator runs at 4x speed (`SIM_SPEED`).
+SQLite is used unless `DATABASE_URL` is set. Tests always use a throwaway database and never call a model.
 
 ## Deploy (free)
 
 1. Create a Postgres project on Neon and copy the connection string.
-2. On Render, choose New > Blueprint and pick this repository.
-3. Paste the connection string as `DATABASE_URL`.
-4. Point a free uptime monitor at `/api/health` so the service does not sleep.
+2. On Render choose New > Blueprint, pick this repository, and paste `DATABASE_URL`, `GEMINI_API_KEY` and `GROQ_API_KEY`.
+3. Point a free uptime monitor at `/api/health` so the service does not sleep. That route never touches the database.
 
-The dataset is loaded on first start.
+Tables and the dataset are loaded on first start.
