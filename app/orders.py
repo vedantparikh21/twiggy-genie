@@ -235,7 +235,9 @@ def place_order(user, confirmation_id: str) -> schemas.OrderOut:
             prep_minutes=max(cat.dishes[line.dish_id].prep_minutes for line in view.lines),
             eta_minutes=view.eta_minutes, placed_at=now())
         s.add(order)
-        cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, {}, None, None
+        # The next order starts free of this one's limits, but an allergy is about the person: only the user clears it.
+        cart.rules = {k: v for k, v in cart.rules.items() if k in HEALTH}
+        cart.items, cart.restaurant_id, cart.approval_hash = {}, None, None
         return _order_out(order)
 
 

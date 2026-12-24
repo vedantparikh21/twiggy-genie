@@ -21,7 +21,9 @@ _FILLER = set("""a an the some any food foods dish dishes meal lunch dinner brea
     serve serves serving available near nearby around popular top rated highly rating go all kind type really very too just
     im ill id us we he she family party time soon again more another bit little lot send bring there here open but except
     craving feel feeling mood fresh only please thanks hello hi hey genie let lets see could should will be on by""".split())
-_NOT_THIS = {"no", "not", "without", "except", "minus", "bina", "but"}  # "no chicken", "anything but paneer"
+_NOT_THIS = {"no", "not", "without", "except", "minus", "bina"}  # "no chicken"; "anything but paneer" is read in _unwanted
+
+_MEATS = {"chicken", "mutton", "fish", "prawn", "prawns", "egg", "eggs"}  # "no chicken, mutton or egg"
 
 
 def dish_out(dish, restaurant, user) -> schemas.DishOut:
@@ -62,31 +64,46 @@ def _part(text: str) -> _Part:
     return _Part(_words(text), kind)
 
 
+def _one_dish(words: list[str]) -> bool:
+    return any({w.rstrip("s") for w in words} <= _have(d) for d in catalog().dishes)
+
+
 def _unwanted(query: str) -> tuple[list[set[str]], str]:
     """Pull "no chicken" and "without paneer" out of a query: (names to skip, the rest).
     They filter this search only; a taste is not an allergy, so nothing is pinned."""
+    query = wish._NO_FLESH.sub(" ", query)  # "non veg nahi" is a diet (wish.py), not a request for non-veg
+    query = re.sub(r"\b(?:don'?t|do not|never) (?:want|like|eat|need|send|give(?: me)?)\b", "no", query)
+    query = re.sub(r"\b(anything|everything|all) but\b", r"\1 except", query)
     skip, kept, tokens, i = [], [], re.findall(r"[a-z]+|[^a-z\s]", query), 0
 
-    def known(at):
-        return at < len(tokens) and tokens[at] != "veg" and tokens[at].rstrip("s") in _vocabulary()
+    def known(at, words=tokens):
+        return at < len(words) and words[at] != "veg" and words[at].rstrip("s") in _vocabulary()
     while i < len(tokens):
         at = i + 1
         if tokens[i] in _NOT_THIS:
             while at < len(tokens) and tokens[at] in ("any", "the", "more", "even"):
                 at += 1
         if tokens[i] in _NOT_THIS and known(at):
-            while known(at):
-                run = set()
-                while known(at):
-                    run.add(tokens[at].rstrip("s"))
-                    at += 1
-                skip.append(run)
-                if at < len(tokens) and tokens[at] in ("or", "nor") and known(at + 1):
-                    at += 1
+            while True:
+                end = at
+                while known(end):
+                    end += 1
+                if not _one_dish(tokens[at:end]):  # "no peanut bhel puri" wants the bhel puri
+                    end = at + 1
+                skip.append({w.rstrip("s") for w in tokens[at:end]})
+                at = end
+                listed = tokens[at:at + 1] == [","] and set(tokens[at + 1:at + 2]) <= _MEATS and tokens[at + 2:at + 3] in (["or"], ["nor"])
+                if not (at < len(tokens) and (tokens[at] in ("or", "nor") or listed) and known(at + 1)):
+                    break
+                at += 1
             i = at
-        elif known(i) and at < len(tokens) and tokens[at] in ("nahi", "nahin", "mat"):
-            skip.append({tokens[i].rstrip("s")})
-            i = at + 1
+        elif tokens[i] in ("nahi", "nahin", "mat") and kept and known(len(kept) - 1, kept):
+            start = len(kept) - 1
+            while start and known(start - 1, kept) and _one_dish(kept[start - 1:]):  # "egg biryani nahi" is one dish
+                start -= 1
+            skip.append({w.rstrip("s") for w in kept[start:]})
+            del kept[start:]
+            i += 1
         else:
             kept.append(tokens[i])
             i += 1

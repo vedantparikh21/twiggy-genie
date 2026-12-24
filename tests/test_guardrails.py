@@ -325,7 +325,10 @@ def test_everyday_openers_find_food(make_user, query):
 @pytest.mark.parametrize("city,query,wanted,banned", [
     ("Bengaluru", "anything but paneer", None, "Paneer"), ("Hyderabad", "biryani, no chicken", "Biryani", "Chicken"),
     ("Mumbai", "non veg biryani", "Biryani", "Veg"), ("Bengaluru", "send a masala dosa to my house", "Dosa", None),
-    ("Mumbai", "चिकन बिरयानी", "Chicken Biryani", None), ("Bengaluru", "डोसा", "Dosa", None)])
+    ("Mumbai", "चिकन बिरयानी", "Chicken Biryani", None), ("Bengaluru", "डोसा", "Dosa", None),
+    ("Mumbai", "main non veg nahi khata, biryani chahiye", "Biryani", "Chicken"), ("Mumbai", "biryani but chicken", "Chicken Biryani", None),
+    ("Mumbai", "egg biryani nahi chahiye, chicken biryani do", "Chicken Biryani", None), ("Bengaluru", "nothing but dosa", "Dosa", None),
+    ("Bengaluru", "butter chicken nahi, kadai paneer do", "Kadai Paneer", None), ("Bengaluru", "don't want dosa, want idli", "Idli", "Dosa")])
 def test_a_search_means_what_it_says(make_user, city, query, wanted, banned):
     found = names(search.search(make_user(diet="nonveg", city=city), query=query))
     assert found and all(wanted is None or wanted in n for n in found)
@@ -352,3 +355,12 @@ def test_a_restaurant_is_named_only_by_its_name(make_user):
 def test_an_allergen_word_that_was_not_understood_is_never_hidden(make_user):
     found = search.search(make_user(diet="nonveg"), query="dessert with nuts")
     assert any("NOT excluded" in n for n in found.notes)
+
+
+def test_an_allergy_outlives_the_order_it_was_said_for(make_user):
+    user = make_user(budget=5000)
+    preview = ready(user)
+    preview = orders.preview_order(user, max_total=preview.cart.total, exclude_allergens=["shellfish"])
+    orders.place_order(user, preview.confirmation_id)
+    rules = orders.view_cart(user).applied_rules
+    assert rules.excluded_allergens == ["shellfish"] and rules.max_total is None

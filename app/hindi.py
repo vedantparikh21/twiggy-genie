@@ -7,7 +7,9 @@ _WORDS = {
     "मक्खन": "butter", "अंडा": "anda", "अंडे": "anda", "अण्डा": "anda", "अण्डे": "anda", "काजू": "kaju", "बादाम": "badam",
     "अखरोट": "walnut", "पिस्ता": "pista", "गेहूं": "wheat", "गेहूँ": "wheat", "मैदा": "maida", "सूजी": "sooji",
     "सोया": "soya", "झींगा": "jhinga", "झींगे": "jhinga", "केकड़ा": "crab", "मछली": "fish", "तिल": "sesame", "सरसों": "mustard",
-    "नट्स": "nuts", "पीनट": "peanut", "पीनट्स": "peanuts", "प्रॉन": "prawn", "मिल्क": "milk",
+    "अंडों": "anda", "एग": "egg", "एग्स": "eggs", "डेयरी": "dairy", "ग्लूटेन": "gluten", "सीफूड": "seafood",
+    "मेवा": "dry fruit", "मेवे": "dry fruit", "मेवों": "dry fruit", "नट": "nut", "बटर": "butter", "क्रीम": "cream", "प्रॉन्स": "prawns", "आटा": "atta", "आटे": "atta",
+    "खाने": "khane", "नट्स": "nuts", "पीनट": "peanut", "पीनट्स": "peanuts", "प्रॉन": "prawn", "मिल्क": "milk",
     "एलर्जी": "allergy", "ऐलर्जी": "allergy", "एलर्जिक": "allergic",
     # limits and grammar
     "और": "aur", "या": "ya", "नहीं": "nahi", "नही": "nahi", "बिना": "bina", "मत": "mat", "के": "ke", "से": "se", "में": "mein",
