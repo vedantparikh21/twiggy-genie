@@ -309,3 +309,58 @@ def test_a_cancel_is_reported_even_if_the_models_run_out(genie, monkeypatch):
             yield piece
     monkeypatch.setattr(agent.llm, "stream", one_step)
     assert "is cancelled" in said(genie("cancel it"))
+
+
+# ---------- found by the third look
+
+def test_ok_to_news_about_an_old_order_does_not_place_a_new_one(genie):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    genie("yes")
+    genie("add a dosa for later", [DOSA], "Added. Say yes to order.")
+    genie("where is my order?", [("track_order", {})], "Your order is on its way! About 20 minutes.")
+    genie("ok thanks", "Anything else?")
+    assert len(genie.orders()) == 1
+
+
+@pytest.mark.parametrize("offer,answer", [
+    ("Added. Would you like to order filter coffee with it?", "yes please"), ("Kya aap coffee order karna chahenge?", "haan"),
+    ("Say yes to add a filter coffee.", "yes"), ("Agar aap chahein to sasta wala dhoondh doon.", "haan")])
+def test_a_yes_to_an_offer_of_more_food_does_not_order(genie, offer, answer):
+    genie("a dosa", [DOSA], offer)
+    genie(answer, "Sure.")
+    assert genie.orders() == []
+
+
+@pytest.mark.parametrize("question,answer", [("It is 4 of 5. Shall I proceed with this order?", "yes, go ahead"),
+                                             ("Haan. Order karne ke liye haan boliye.", "haan ji")])
+def test_a_question_in_between_does_not_lose_the_order(genie, question, answer):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    genie("is it spicy?", question)
+    genie(answer)
+    assert len(genie.orders()) == 1
+
+
+def test_place_the_order_shows_the_receipt_again_when_none_is_armed(genie):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    genie("is it spicy?", "Yes, 4 of 5. Want something milder?")
+    assert receipts(genie("place the order")) == ["ready"] and genie.orders() == []
+    genie("yes")
+    assert len(genie.orders()) == 1
+
+
+def test_a_false_claim_with_an_empty_cart_is_corrected(genie):
+    assert "nothing is ordered yet" in said(genie("order me a dosa", "Your order is placed! It is on its way."))
+
+
+def test_basic_mode_can_still_order_after_a_question(genie):
+    genie("masala dosa")
+    genie("is it spicy?")
+    assert receipts(genie("ok order it")) == ["ready"]
+    genie("yes")
+    assert len(genie.orders()) == 1
+
+
+def test_basic_mode_make_it_two_is_two(genie):
+    genie("masala dosa")
+    genie("make it two masala dosas")
+    assert [line["quantity"] for line in genie.cart()["lines"]] == [2]

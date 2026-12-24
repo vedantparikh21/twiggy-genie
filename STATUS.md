@@ -8,6 +8,8 @@ Deadline: 26 Dec 2026, 11:59 PM IST. The live link must stay up until 31 Jan 202
 - Voice input and output (browser built-in), English, Hinglish and Devanagari wishes
 - Evals: `evals/run.py`, results in `evals/results/`
 - An adversarial review: 4 reviewers, 4 skeptics, 31 confirmed findings, fixed with regression tests
+- A second review, with a clean-copy deploy rehearsal: 21 confirmed findings, fixed with regression tests
+- A third look at only those fixes: 16 confirmed findings (several caused by the fixes), fixed with regression tests
 - Checked with the official MCP Inspector (against a local server) and on Neon Postgres (temporary branch, since deleted)
 
 ## Next
@@ -25,8 +27,11 @@ Deadline: 26 Dec 2026, 11:59 PM IST. The live link must stay up until 31 Jan 202
   Now `wish.language()` decides in code and the prompt only states the answer.
 - **An allergy that vanished.** "मूंगफली" or "peanut allergy" in a profile did not block peanut dishes: the reader kept only
   Latin letters and exact words. Now every phrase is searched for known allergens and unknown words are kept, never dropped.
-- **"Yes" to the wrong question.** "Shall I also add a coffee?" "Yes" placed the order. Now a typed yes counts only if Genie's
-  last question was about the order. The receipt's button always counts.
+- **"Yes" to the wrong question.** "Shall I also add a coffee?" "Yes" placed the order. The first fix listed the bad questions and
+  the next two reviews found more it missed. So it was turned around: every word of Genie's question must be on a short list of
+  order words. One unknown word ("coffee") and a typed yes does not order. The receipt's button always counts.
+- **A fix that broke safety.** "Different order, jain please": the flag that starts a new order also erased the diet just given
+  for it, and chicken went in. The reset now happens in the first search, before that search's own words are pinned.
 - **A receipt that stayed armed.** If a turn crashed after "no wait", a later "ok" could still order. The receipt is now
   disarmed in the database before anything else happens.
 - **A model that asked instead of acting.** "Jain food, gluten free" sometimes got "which cuisine?". A prompt rule did not hold,

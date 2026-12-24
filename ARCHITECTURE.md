@@ -27,9 +27,10 @@ so no client can reach a path that skips one.
 | Clause | Who can tighten it | Who can loosen it |
 | --- | --- | --- |
 | Diet, allergies in the profile | the logged-in user | the logged-in user, on the website |
-| Diet, allergies said for this order | user or assistant | cleared when the order is placed or by "New wish" |
+| A diet said for this order | user or assistant | cleared when the order is placed or by "New wish" |
+| An allergy said in chat | user or assistant | stays after the order too; only the user clears it, with "New wish" |
 | Price and time limits said for this order | user or assistant | the user (chat, the × on the chip, or an explicit OK) |
-| All of the above, for a different order | | an assistant may start a new order: price, time and diet go, allergies stay |
+| All of the above, for a different order | | an assistant may start a new order with its first search: price, time and diet go (a diet in that same search counts for the new order), allergies stay |
 | Usual budget | the logged-in user | only a warning, never blocks |
 | Orders above ₹2,000 | | always need a second explicit OK |
 
@@ -44,8 +45,9 @@ A prompt can ask a model to confirm. It cannot make it. `place_order` needs an i
 **An honest limit.** Over MCP the server cannot see whether a human agreed. An outside assistant could call preview and then
 place on its own. The id proves the order was checked and summarised, not that a person said yes. In Genie we close that
 gap: the model is never given `place_order` or `approved_total`. Only the receipt's button, or a plain "yes" straight after a
-receipt, makes our own code call them. A typed yes must also answer the right question: after "shall I add a coffee too?" it
-does not place the order. "Yes, but make it two" is a change, not consent.
+receipt, makes our own code call them. A typed yes must also answer the right question. The
+default is no: every question or offer in Genie's last message must be made of order words only. One unknown word ("coffee",
+"cheaper") and a yes does not order. "Place the order" always means the receipt on screen, whatever Genie asked. "Yes, but make it two" is a change, not consent.
 
 ## Ask or act
 
@@ -71,7 +73,8 @@ rules, through the same tools, and says so. The demo link keeps working when the
 ## Smaller choices
 
 - **Unknown tool arguments are errors.** The SDK drops them by default, so a misspelt allergy argument would vanish silently.
-- **A search query is read like a wish**, because assistants often paste the user's whole sentence into it.
+- **A search query is read like a wish**, because assistants often paste the user's whole sentence into it. An allergy in it
+  is pinned; a taste ("no paneer") only filters that search.
 - **The reply language is chosen by code**, not by the model. A prompt rule alone failed in the evals.
 - **When a phrase is ambiguous**, an allergy is pinned and a price is not: a wrong allergy is a nuisance, a missed one is dangerous.
 - **Order status is computed from timestamps**, so a sleeping free server loses nothing.

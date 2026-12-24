@@ -59,6 +59,9 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         ok, data = await turn.add(dish_id=cart["lines"][-1]["dish_id"], quantity=wish.quantity, mode="add" if more else "set")
         return NOTE + verdict(ok, data, f"Added {wish.quantity} more" if more else f"Changed it to {wish.quantity}")
     if not (exact or similar or words or cuisine or wish.clauses() or wish.min_spice or wish.max_spice):
+        if cart["lines"] and re.search(r"\b(?:yes|ok|okay|sure|haan|ji|order|place|confirm|mangwa\w*)\b", t) \
+                and not re.search(r"\b(?:no|not|nahi|nahin|mat|wait)\b|n't\b", t):  # shows the receipt again; the next yes orders it
+            return NOTE + verdict(*await turn.call("preview_order"), "Here is your order")
         return NOTE + "Happy to help! What are you in the mood for: a dish, a cuisine or a price?"
 
     quantity = wish.quantity or 1
@@ -86,8 +89,9 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
     if cart["lines"] and cart["restaurant_id"] != hit["restaurant_id"]:
         return NOTE + (f"{dish['name']} is at {hit['name']}, but your cart is from {cart['restaurant_name']}, and one order comes from "
                        "one restaurant. Order this cart first, or tap New wish to start again.")
-    ok, data = await turn.add(dish_id=dish["dish_id"], quantity=min(quantity, 20))
-    return NOTE + verdict(ok, data, f"I picked {dish['name']} from {hit['name']}")
+    instead = re.search(r"\b(?:make|instead|only|change)\b", t)  # "make it two masala dosas" is two, not two more
+    ok, data = await turn.add(dish_id=dish["dish_id"], quantity=min(quantity, 20), mode="set" if instead else "add")
+    return NOTE + verdict(ok, data, f"I picked {quantity} x {dish['name']} from {hit['name']}")
 
 
 async def _cancel(turn, cart) -> str:

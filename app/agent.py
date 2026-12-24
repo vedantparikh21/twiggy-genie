@@ -243,9 +243,9 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     async with httpx2.AsyncClient(transport=transport, base_url="http://genie", headers=headers) as http:
         async with Client(streamable_http_client("http://genie/mcp", http_client=http)) as mcp:
             turn = Turn(mcp, chat)
-            if text.strip().lower() == REVIEW:
+            if text.strip().lower() == REVIEW or not pending and wish.orders_by_name(text):
                 ok, data = await turn.call("preview_order")
-                said = "Here is your receipt." if ok else "Your cart is empty. What are you hungry for?"
+                said = basic.verdict(ok, data, "Here is your order") if ok else "Your cart is empty. What are you hungry for?"
             elif text.strip().lower() == CONFIRM and not pending:
                 ok, _ = await turn.call("preview_order")
                 said = "That receipt is no longer current, so I ordered nothing just now. " + (
@@ -296,7 +296,12 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             events = turn.drain()
                             for event in events if ok else []:  # an empty cart is not worth showing as an error
                                 yield event
-                        typed_yes = wish.asks_only_to_order(said)
+                        # "Your order is on its way" may be true of an earlier order: "ok" to that is not a yes to this one.
+                        typed_yes = wish.asks_only_to_order(said) and not claimed
+                        if claimed and not turn.preview and not await run_in_threadpool(orders.list_orders, user, 1):
+                            fix = " (To be clear: nothing is ordered yet, and your cart is empty.)"
+                            said += fix
+                            yield {"type": "text", "delta": fix}
                         if turn.preview:
                             fix = " (To be clear: what is in your cart is not ordered yet.)" if claimed else ""
                             if not typed_yes:
