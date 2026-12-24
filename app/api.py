@@ -14,18 +14,25 @@ router = APIRouter(prefix="/api")
 _hits: dict[str, deque] = defaultdict(deque)
 
 
-def limit(per_minute: int):
-    """A small in-memory brake on password guessing and token spam."""
-    def check(request: Request):
+def limit(per_minute: int, per_user: bool = False):
+    """A small in-memory brake on password guessing, token spam and model use.
+
+    By address before login; by user after it, because one campus shares one address."""
+    def check(request: Request, authorization: str | None = Header(None), session: str | None = Cookie(None)):
         forwarded = request.headers.get("x-forwarded-for", "")
-        ip = forwarded.split(",")[-1].strip() or (request.client.host if request.client else "?")
-        window = _hits[f"{request.url.path}:{ip}"]
+        who = forwarded.split(",")[-1].strip() or (request.client.host if request.client else "?")
+        if per_user:
+            who = auth.bearer(authorization) or session or who
+        window = _hits[f"{request.url.path}:{who}"]
         now = time.monotonic()
         while window and now - window[0] > 60:
             window.popleft()
         if len(window) >= per_minute:
             raise HTTPException(429, "Too many requests. Wait a minute.")
         window.append(now)
+        if len(_hits) > 5000:  # forget the idle ones instead of growing for ever
+            for key in [k for k, w in _hits.items() if not w or now - w[-1] > 60]:
+                del _hits[key]
     return Depends(check)
 
 

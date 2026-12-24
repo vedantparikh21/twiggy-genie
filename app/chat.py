@@ -28,7 +28,7 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
-@router.post("/chat", dependencies=[limit(30)])
+@router.post("/chat", dependencies=[limit(20, per_user=True)])
 async def chat(body: Message, request: Request, token: str = Depends(current_token), user: User = Depends(current_user)):
     async def events():
         try:
