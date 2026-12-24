@@ -84,7 +84,7 @@ async def stream(messages: list[dict], tools: list[dict], must_act: bool = False
 
     With `must_act` the answer has to be a tool call. Some free models ignore that setting and chat
     instead, so their words are held back and the next model gets its turn."""
-    timeout = httpx2.Timeout(30, connect=5)
+    timeout = httpx2.Timeout(12, connect=5)  # a healthy model starts within 3 s; a hungry person should not wait for a stuck one
     async with httpx2.AsyncClient(timeout=timeout) as http:
         for name in chain():
             if _resting.get(name, 0) > time.monotonic():
@@ -122,7 +122,7 @@ async def stream(messages: list[dict], tools: list[dict], must_act: bool = False
                             for part in delta.get("tool_calls") or []:
                                 _merge(reply.tool_calls, part)
             except (httpx2.HTTPError, json.JSONDecodeError) as error:
-                _resting[name] = time.monotonic() + 60
+                _resting[name] = time.monotonic() + 300  # stuck once, stuck for a while: do not make every message wait
                 print(f"llm: {name} failed ({type(error).__name__}), trying the next model", flush=True)
                 if must_act or not reply.text:
                     continue

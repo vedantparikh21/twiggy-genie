@@ -6,7 +6,7 @@ import re
 from . import search
 from .catalog import catalog
 from .hindi import to_latin
-from .wish import Wish, sets_quantity
+from .wish import Wish, read, sets_quantity
 
 NOTE = "(Basic mode: my AI model is resting, so short, plain wishes work best.) "
 _CUISINES = {"chinese": "Chinese", "south indian": "South Indian", "north indian": "North Indian",
@@ -22,6 +22,16 @@ def dish_words(text: str) -> str:
     known = {w for d in catalog().dishes.values() for w in search._words(d.name)} - {"veg", "special", "regular", "large", "combo"}
     words = [w for w in re.findall(r"[a-z]+", to_latin(text.lower())) if w.rstrip("s") in known]
     return " ".join(dict.fromkeys(words))
+
+
+def wanted_words(text: str) -> str:
+    """The dish words of what someone wants: "khichdi, no peanuts" -> "khichdi"."""
+    avoided = search._words(" ".join(read(text).allergens))
+    return " ".join(w for w in dish_words(_AVOIDED.sub(" ", to_latin(text.lower()))).split() if w.rstrip("s") not in avoided)
+
+
+def cuisine_in(text: str) -> str | None:
+    return next((c for word, c in _CUISINES.items() if re.search(rf"\b{word}", to_latin(text.lower()))), None)
 
 
 async def reply(turn, user, text: str, wish: Wish) -> str:
@@ -46,9 +56,8 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
             return NOTE + "I could not find that in your cart. You can also change it with the - button in the cart."
 
     exact, similar, _ = search._named_restaurants(t, user.city)
-    avoided = search._words(" ".join(wish.allergens))
-    words = " ".join(w for w in dish_words(_AVOIDED.sub(" ", t)).split() if w.rstrip("s") not in avoided)
-    cuisine = next((c for word, c in _CUISINES.items() if re.search(rf"\b{word}", t)), None)
+    words = wanted_words(t)
+    cuisine = cuisine_in(t)
     if re.match(r"\s*(?:is|are|does|do you|was|why|how)\b", t):
         return NOTE + "I can't answer questions in this mode, but every dish shows its price, spice and time. What shall I find for you?"
 
@@ -82,7 +91,9 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         return NOTE + found["notes"][-1].replace("would the user like", "would you like")
     if not found["results"]:
         nearest = f" Closest I can do: {found['nearest'][0]['change']}, e.g. {found['nearest'][0]['example']}." if found["nearest"] else ""
-        notes = " ".join(n for n in found["notes"] if n.startswith(("All ", "No open", "No menu")) or " has no match " in n)
+        notes = " ".join(n for n in found["notes"] if n.startswith(("All ", "No open", "No restaurant", "No menu", "Every restaurant")) or " has no match " in n)
+        if any(n.startswith("No restaurant in") for n in found["notes"]):  # on no menu in this city
+            return NOTE + f"I looked under every lid in {user.city}, but {words or 'that'} is not on any menu here, sorry!{nearest}"
         return NOTE + f"I found nothing that fits. {notes}{nearest}"
     hit = found["results"][0]
     dish = hit["dishes"][0]

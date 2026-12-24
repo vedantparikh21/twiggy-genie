@@ -33,5 +33,15 @@ def within_hours(open_hours: str, when: datetime) -> bool:
     return minute >= start or minute < end  # runs past midnight, e.g. 18:00-02:00
 
 
+def minutes_until_open(restaurant, user) -> int:
+    when, (hour, minute) = clock_for(user), map(int, restaurant.open_hours.split("-")[0].split(":"))
+    return (hour * 60 + minute - when.hour * 60 - when.minute) % 1440
+
+
+def opening_time(restaurant) -> str:
+    hour, minute = map(int, restaurant.open_hours.split("-")[0].split(":"))
+    return f"{hour % 12 or 12}{f':{minute:02}' if minute else ''} {'AM' if hour < 12 else 'PM'}"
+
+
 def open_now(restaurant, user) -> bool:
     return restaurant.is_open and within_hours(restaurant.open_hours, clock_for(user))

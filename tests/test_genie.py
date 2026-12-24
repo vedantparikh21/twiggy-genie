@@ -396,3 +396,20 @@ def test_the_closing_line_is_given_in_one_language_only(genie):
     genie("masala dosa please", [DOSA], "Say yes to order.")
     prompt = genie.script.seen[0][0][0]["content"]
     assert "Say yes to order." in prompt and "boliye" not in prompt and "{closing}" not in prompt
+
+
+# ---------- found by the fifth eval run
+
+def test_a_cuisine_the_user_named_is_never_forgotten(genie):
+    events = genie("a dessert under 400", [("search_restaurants", {"max_price": 400})], "Here are some.")
+    assert next(e for e in events if e["type"] == "tool")["args"]["cuisine"] == "Desserts"
+    empty = ("search_restaurants", {"max_price": 1})
+    events = genie("a dessert under 5", [empty], [DOSA], "Added a tasty dessert. Say yes to order.")
+    assert "Not quite what you asked for" in said(events)
+
+
+def test_a_swap_is_pointed_at_the_same_restaurant(genie):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    place = genie.cart()["restaurant_name"]
+    genie("swap it for something less spicy", "Ok.")
+    assert f'Search with query "{place}"' in genie.script.seen[0][0][0]["content"]

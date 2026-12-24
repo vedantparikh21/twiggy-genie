@@ -31,7 +31,7 @@ async function api(path, method = "GET", body) {
 }
 
 function sessionEnded() {
-  closeStreams();
+  closeStreams(); clearTimeout(bell);
   if ($("app").hidden) return;
   $("app").hidden = $("nav").hidden = true;
   $("welcome").hidden = false;
@@ -48,7 +48,8 @@ function profileFields(p = {}) {
   return el("div", {},
     el("fieldset", {}, el("legend", { textContent: "I eat" }), pills("radio", "diet", DIETS, [p.diet || "veg"])),
     el("fieldset", {}, el("legend", { textContent: "I am allergic to" }), pills("checkbox", "allergens", ALLERGENS, p.allergens || [])),
-    el("label", {}, "Any other allergy", el("input", { name: "other", placeholder: "e.g. sesame", value: (p.untracked_allergens || []).join(", ") })),
+    el("label", {}, "Any other allergy", el("input", { name: "other", placeholder: "e.g. sesame. Leave empty if none", value: (p.untracked_allergens || []).join(", ") })),
+    el("label", {}, "Taste", el("input", { name: "taste", maxLength: 200, placeholder: "e.g. not too spicy, less oil", value: p.taste || "" })),
     el("div", { className: "two" }, el("label", {}, "City", city),
       el("label", {}, "Usual budget (₹)", el("input", { name: "budget", type: "number", min: 1, max: 100000, value: p.budget || 500 }))),
     el("label", {}, "Address", el("input", { name: "address", maxLength: 300, placeholder: "City centre if left empty", value: p.address || "" })));
@@ -56,7 +57,7 @@ function profileFields(p = {}) {
 function readProfile(form) {
   const data = new FormData(form);
   return {
-    diet: data.get("diet"), city: data.get("city"), address: data.get("address"), budget: Number(data.get("budget")) || 500,
+    diet: data.get("diet"), city: data.get("city"), address: data.get("address"), taste: data.get("taste"), budget: Number(data.get("budget")) || 500,
     allergens: [...data.getAll("allergens"), ...data.get("other").split(",").map((x) => x.trim()).filter(Boolean)],
   };
 }
@@ -196,7 +197,7 @@ async function send(text, shown = text) {
   const steps = el("ol"), summary = el("summary"), trace = el("details", { className: "trace", hidden: true }, summary, steps);
   log.append(trace);
   const answer = say("genie", "");
-  let paper = null, order = null;
+  let paper = null, order = null, offer = null;
   const handle = (e) => {
     if (e.type === "text") answer.textContent += e.delta;
     if (e.type === "contract") showContract(e.contract);
@@ -208,6 +209,8 @@ async function send(text, shown = text) {
       paper = fresh;
     }
     if (e.type === "order") order = e.order;
+    if (e.type === "reminders") { checkReminders(); if (/ping|remind|notify/i.test(text) && !/stop|cancel/i.test(text)) askToNotify(); }
+    if (e.type === "offer_reminder") offer = e.dish;
     if (e.type === "error") answer.textContent = e.message;
     if (e.type === "tool") {
       trace.hidden = false;
@@ -232,11 +235,33 @@ async function send(text, shown = text) {
     }
   } catch (e) { answer.textContent ||= e.message; }
   if (order) log.append(tracker(order));
+  if (offer) answer.append(el("br"), el("button", { className: "link", textContent: `🔔 Ping me when ${offer} is available`, onclick: (ev) => { ev.target.remove(); askToNotify(); send(`Remind me when ${offer} is available`); } }));
   scroll(); speak(answer.textContent);
   paper?.querySelectorAll("button").forEach((b) => { b.disabled = false; });
   busy = false; $("send").disabled = $("new-wish").disabled = false; $("text").focus();
 }
 $("composer").onsubmit = (event) => { event.preventDefault(); send($("text").value); };
+
+// ---------- reminders: the server knows opening hours, so it also says when to ask again
+let bell = 0;
+const askToNotify = () => { if (window.Notification?.permission === "default") Notification.requestPermission().catch(() => {}); };
+async function checkReminders() {
+  clearTimeout(bell);
+  if ($("app").hidden) return;
+  try { showReminders(await api("/reminders/check", "POST")); } catch (e) { bell = setTimeout(checkReminders, 60000); }
+}
+function showReminders({ ready, waiting, check_again_in }) {
+  ready.forEach((r) => {
+    const text = "🔔 " + r.text.replaceAll("Rs ", "₹");
+    note(text).append(el("br"), el("button", { className: "link", textContent: "Order it", onclick: () => send(r.dish) }));
+    if (window.Notification?.permission === "granted") try { new Notification("Twiggy Genie", { body: text }); } catch (e) { /* some phones refuse */ }
+  });
+  $("reminders").hidden = !waiting.length;
+  $("reminder-list").replaceChildren(...waiting.map((w) => el("li", { textContent: w.dish + (w.opens ? `, opens ${w.opens}` : "") },
+    el("button", { textContent: "×", ariaLabel: `Stop watching ${w.dish}`, onclick: async () => showReminders(await api("/reminders/" + w.id, "DELETE")) }))));
+  clearTimeout(bell);
+  if (waiting.length) bell = setTimeout(checkReminders, check_again_in * 1000);  // no reminders, no polling
+}
 
 // ---------- voice (browser built-in, free)
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -275,7 +300,7 @@ $("profile-form").onsubmit = async (event) => {
   error.textContent = "";
   try {
     await api("/profile", "PUT", readProfile(event.target));
-    $("profile-dialog").close(); staleReceipts(); showCart(await api("/cart"));
+    $("profile-dialog").close(); staleReceipts(); showCart(await api("/cart")); checkReminders();
   } catch (e) { error.textContent = e.message; }
 };
 $("open-connect").onclick = () => { $("connect-config").hidden = true; $("connect-dialog").showModal(); };
@@ -301,7 +326,7 @@ async function open() {
   log.replaceChildren(); showCart(past.cart);
   past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", m.content === "confirm this receipt" ? "Yes" : m.content));
   if (!past.messages.length) greet();
-  await showActiveOrder();
+  await showActiveOrder(); await checkReminders();
   scroll();
 }
 open();

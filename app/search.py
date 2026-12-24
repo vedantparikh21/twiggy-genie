@@ -255,6 +255,11 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
                     continue
                 yield r, d, d.prep_minutes + travel
 
+    # A taste from the profile only decides what comes first, and never against "cheapest" or "fastest".
+    likes = wish.read(user.taste or "") if min_spice is None and max_spice is None else wish.Wish()
+
+    def off_taste(d) -> bool:
+        return d.spice_level > (likes.max_spice or 5) or d.spice_level < (likes.min_spice or 0)
     order = {
         "rating": lambda x: (-x[1].rating, x[1].price, x[2]),
         "price": lambda x: (x[1].price, -x[1].rating, x[2]),
@@ -263,7 +268,7 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
 
     # Menus repeat a name at several prices; show each name once, best first.
     grouped: dict[str, dict[str, tuple]] = {}
-    for r, d, eta in sorted(pool(), key=order):
+    for r, d, eta in sorted(pool(), key=lambda x: (*order(x), off_taste(x[1])) if sort_by in ("price", "eta") else (off_taste(x[1]), *order(x))):
         grouped.setdefault(r.id, {}).setdefault(d.name, (r, d, eta))
 
     def covered(names) -> list[tuple]:
@@ -287,15 +292,23 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
     nearest: list[schemas.Relaxation] = []
     if not hits:
         asked = " ".join(query.split()) or "that"
-        if (parts or skip) and open_places:
+        if parts or skip:
             named = [d for r in open_places for d in cat.menus[r.id] if matches(d)]
             unsafe = [d for d in named if blocked_reasons(d, rules)]
             if named and len(unsafe) == len(named):
                 why = sorted({reason for d in unsafe for reason in blocked_reasons(d, rules)})
                 notes.append(f"All {len(named)} dishes matching '{asked}' are unsafe for you: {'; '.join(why)}.")
             elif not named:
+                later = [r for r in in_city if r not in open_places and any(matches(d) for d in cat.menus[r.id])]
+                soon = [r for r in later if r.is_open and any(matches(d) and not blocked_reasons(d, rules) for d in cat.menus[r.id])]
+                soon.sort(key=lambda r: geo.minutes_until_open(r, user))
+                opening = f"; {soon[0].name} opens at {geo.opening_time(soon[0])}" if soon else ""
                 notes.append(f"{place} has no match for '{asked}'." if place else
-                             f"No open restaurant in {user.city} has a match for '{asked}' right now.")
+                             f"No open restaurant in {user.city} has a match for '{asked}' right now{opening}." if later else
+                             f"No restaurant in {user.city} has a match for '{asked}' on its menu, open or closed.")
+        if not open_places and not place:
+            first = min((r for r in in_city if r.is_open), key=lambda r: geo.minutes_until_open(r, user))
+            notes.append(f"Every restaurant in {user.city} is closed at this hour. The first one opens at {geo.opening_time(first)}.")
         if any(k in said for k in ("diet", "max_total", "max_eta_minutes")):
             notes.append("Limits said earlier for this order still apply. If the user has moved on to a different order, "
                          "search again with start_new_order=true.")
