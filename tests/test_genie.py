@@ -20,8 +20,9 @@ class Script:
     def __init__(self, *steps):
         self.steps, self.seen = list(steps), []
 
-    async def stream(self, messages, tools):
+    async def stream(self, messages, tools, must_act=False):
         self.seen.append((messages, tools))
+        self.must_act = must_act
         step = self.steps.pop(0) if self.steps else "Done."
         if isinstance(step, str):
             yield step
@@ -161,7 +162,7 @@ def test_the_page_and_quarantine_list_never_show_raw_descriptions(client):
 def test_a_failed_turn_disarms_the_old_receipt(genie, monkeypatch):
     genie("a dosa", [DOSA], "Say yes to order.")
 
-    async def broken(messages, tools):
+    async def broken(messages, tools, must_act):
         raise RuntimeError("boom")
         yield
     monkeypatch.setattr(agent.llm, "stream", broken)
@@ -202,7 +203,7 @@ def test_a_false_claim_without_a_receipt_shows_the_real_state(genie):
 def test_losing_the_models_half_way_does_not_add_twice(genie, monkeypatch):
     script = Script([("add_to_cart", {"dish_id": "D0001", "quantity": 2})])
 
-    async def one_step(messages, tools):
+    async def one_step(messages, tools, must_act):
         if not script.steps:
             raise llm.NoModelAvailable
         async for piece in script.stream(messages, tools):
@@ -224,3 +225,10 @@ def test_the_reply_language_is_decided_by_code(genie):
     assert genie.script.seen[0][0][0]["content"].endswith("# Reply language\nHinglish")
     genie("something mild please", "Sure!")
     assert genie.script.seen[0][0][0]["content"].endswith("# Reply language\nEnglish")
+
+
+def test_code_tells_the_model_when_there_is_enough_to_act_on(genie):
+    genie("jain food, gluten free", "ok")
+    assert "enough to act on" in genie.script.seen[0][0][0]["content"] and genie.script.must_act
+    genie("something nice", "ok")
+    assert "enough to act on" not in genie.script.seen[0][0][0]["content"] and not genie.script.must_act

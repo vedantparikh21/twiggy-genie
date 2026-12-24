@@ -75,8 +75,11 @@ def _merge(calls: list[dict], part: dict) -> None:
         known["extra_content"] = part["extra_content"]
 
 
-async def stream(messages: list[dict], tools: list[dict]) -> AsyncIterator[str | Reply]:
-    """Yield text pieces as they arrive, then one Reply with the whole answer."""
+async def stream(messages: list[dict], tools: list[dict], must_act: bool = False) -> AsyncIterator[str | Reply]:
+    """Yield text pieces as they arrive, then one Reply with the whole answer.
+
+    With `must_act` the answer has to be a tool call. Some free models ignore that setting and chat
+    instead, so their words are held back and the next model gets its turn."""
     timeout = httpx2.Timeout(30, connect=5)
     async with httpx2.AsyncClient(timeout=timeout) as http:
         for name in chain():
@@ -87,7 +90,7 @@ async def stream(messages: list[dict], tools: list[dict]) -> AsyncIterator[str |
             body = {"model": model, "messages": _for_provider(messages, provider), "stream": True,
                     "stream_options": {"include_usage": True}, "temperature": 0.2, **_EXTRA.get(model, {})}
             if tools:
-                body["tools"] = tools
+                body |= {"tools": tools, "tool_choice": "required" if must_act else "auto"}
             reply = Reply(model=model)
             try:
                 async with http.stream("POST", url, json=body,
@@ -109,17 +112,21 @@ async def stream(messages: list[dict], tools: list[dict]) -> AsyncIterator[str |
                             delta = choice.get("delta") or {}
                             if text := delta.get("content"):
                                 reply.text += text
-                                yield text
+                                if not must_act:
+                                    yield text
                             for part in delta.get("tool_calls") or []:
                                 _merge(reply.tool_calls, part)
             except (httpx2.HTTPError, json.JSONDecodeError) as error:
                 _resting[name] = time.monotonic() + 60
                 print(f"llm: {name} failed ({type(error).__name__}), trying the next model", flush=True)
-                if not reply.text:
+                if must_act or not reply.text:
                     continue
                 reply.tool_calls = []  # half an answer was already shown: keep it, act on nothing
-            if not reply.text and not reply.tool_calls:
-                continue  # an empty answer is a failure too
+            if not reply.tool_calls and (must_act or not reply.text):
+                print(f"llm: {name} gave no usable answer, trying the next model", flush=True)
+                continue
+            if must_act and reply.text:
+                yield reply.text
             for call in reply.tool_calls:
                 call.pop("_i", None)
             yield reply

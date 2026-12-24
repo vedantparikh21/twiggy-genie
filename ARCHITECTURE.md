@@ -53,6 +53,9 @@ Genie acts by default and states its assumption. It asks one question only when 
 food at all, a reference to something that is not there ("make it two" with an empty cart), or a restaurant that does not
 exist. For the last one the tool itself reports it: "Spice House 7" never quietly becomes "Spice House 64".
 
+Models are unreliable at this, so code decides the clear half: if `wish.py` found a diet, limit, allergy or taste, the first
+step must be a tool call. A model that answers with a question anyway is skipped, and the next one in the chain gets the turn.
+
 ## Injected restaurant descriptions
 
 Eight descriptions contain instructions for AI assistants. We do not try to detect them, because detection can miss one.

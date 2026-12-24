@@ -29,6 +29,9 @@ Deadline: 26 Dec 2026, 11:59 PM IST. The live link must stay up until 31 Jan 202
   last question was about the order. The receipt's button always counts.
 - **A receipt that stayed armed.** If a turn crashed after "no wait", a later "ok" could still order. The receipt is now
   disarmed in the database before anything else happens.
+- **A model that asked instead of acting.** "Jain food, gluten free" sometimes got "which cuisine?". A prompt rule did not hold,
+  and one free model even ignored the API's "must call a tool" setting. Now code decides when there is enough to act on, and a
+  model that only talks is skipped for the next one.
 - **A scorer that was too kind.** A Genie that did nothing would have passed 23 of 40 cases. "Honest no" now requires a real
   search and a real refusal.
 - **Lost items.** Four parallel adds on SQLite kept one dish. Changes to a cart now take turns.

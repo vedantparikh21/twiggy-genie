@@ -80,6 +80,9 @@ def _for_model(name: str, data: dict) -> str:
     if "checks" in data:
         failed = [f"{c['severity']}: {c['detail']}" for c in data["checks"] if not c["passed"]]
         offer = " Only the user's own limit is in the way: offer to raise it for this order." if over_limit(data) else ""
+        if data["status"] == "needs_approval":
+            offer = (" This is allowed and is not a limit the user set. It only needs their OK. Do not suggest changes: "
+                     "say why in a few words and ask \"Do you approve this order?\"")
         return f"Receipt shown to the user. Status: {data['status']}. Cart: {_cart_text(data['cart'])}. " \
                f"Problems: {'; '.join(failed) or 'none'}.{offer}"
     if "applied_rules" in data:
@@ -248,7 +251,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     rules, limits = await run_in_threadpool(lambda: contract.remember(user, user_said=True, **clauses))
                     yield {"type": "contract", "contract": contract.describe(rules, limits).model_dump()}
                 try:
-                    async for event in _think(turn, user, chat, text, usage):
+                    async for event in _think(turn, user, chat, text, usage, wished):
                         if event["type"] == "text":
                             said += event["delta"]
                         yield event
@@ -347,9 +350,13 @@ async def _consent(turn: Turn, user, pending: dict) -> str:
     return "I did not place it: that receipt is no longer valid. Here is a fresh one, please check it and say yes again."
 
 
-async def _think(turn: Turn, user, chat: dict, text: str, usage: dict) -> AsyncIterator[dict]:
+async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: wish.Wish) -> AsyncIterator[dict]:
     """The model loop: think, call tools, look at results, answer."""
     state = await run_in_threadpool(_state, user, chat)
+    # Ask or act? A diet, limit, allergy or taste is enough to search on, so the first step must be a tool call.
+    must_act = bool(wished.clauses() or wished.min_spice or wished.max_spice)
+    if must_act:
+        state += "\nThis message already says enough to act on. Do not ask a question first: use a tool now."
     earlier = next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), "")
     language = wish.language(text, earlier)
     messages = [{"role": "system", "content": f"{SYSTEM}\n\n# Right now\n{state}\n\n# Reply language\n{language}"},
@@ -359,7 +366,7 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict) -> AsyncI
 
     for step in range(MAX_STEPS):
         reply = None
-        async for piece in llm.stream(messages, tools if step < MAX_STEPS - 1 else []):
+        async for piece in llm.stream(messages, tools if step < MAX_STEPS - 1 else [], must_act and step == 0):
             if isinstance(piece, str):
                 yield {"type": "text", "delta": piece}
             else:
