@@ -4,14 +4,17 @@ from typing import Annotated, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 from pydantic import Field
 
 from . import auth, orders, schemas, search
 
 INSTRUCTIONS = """Twiggy food delivery. The user's diet, allergies, budget and city come from
 their account and are enforced by the server.
-- Pass the user's own limits (price, delivery minutes, extra allergies) to the tools. The server
-  remembers them for this order; a limit can be raised only with the user's OK.
+- Pass the user's price limit and delivery minutes for the order to preview_order, and extra allergies
+  or a stricter diet to any tool. The server remembers those for this order; a limit can be raised only
+  with the user's OK. max_price and max_eta_minutes in search_restaurants only filter that search.
+- When the user moves on to a different order, call add_to_cart with start_new_order=true.
 - Ask ONE clarifying question only if you cannot act (nothing about food, price or taste; or
   "make it two" with an empty cart).
 - If nothing matches, say so and offer the `nearest` options. Never relax a limit without asking.
@@ -20,7 +23,12 @@ their account and are enforced by the server.
 
 mcp = MCPServer("Twiggy", instructions=INSTRUCTIONS)
 
-Allergens = Annotated[list[str] | None, Field(description="Extra allergies the user mentioned, e.g. ['peanut']")]
+# By default the SDK ignores arguments it does not know. A misspelt allergy argument must be an
+# error, not silence. (An SDK internal, so the version is pinned and a test covers it.)
+ArgModelBase.model_config["extra"] = "forbid"
+ArgModelBase.model_rebuild(force=True)
+
+Allergens = Annotated[list[str] | None, Field(max_length=20, description="Extra allergies the user mentioned, e.g. ['peanut']")]
 Diet = Annotated[Literal["veg", "jain", "eggetarian", "nonveg"] | None,
                  Field(description="Only if the user asked for a stricter diet than their profile")]
 MaxTotal = Annotated[int | None, Field(description="The user's spoken price limit for the whole order, in rupees")]
@@ -35,7 +43,7 @@ def session(ctx: Context):
         raise ToolError("UNAUTHORIZED: send a valid 'Authorization: Bearer <token>' header.")
     try:
         yield user
-    except orders.Refusal as refusal:
+    except (orders.Refusal, ValueError) as refusal:
         raise ToolError(str(refusal)) from None
 
 
@@ -45,6 +53,7 @@ def search_restaurants(
     query: Annotated[str | None, Field(description="Dish words and/or a restaurant name, e.g. 'paneer biryani' or 'Dosa Junction 7'")] = None,
     cuisine: Annotated[str | None, Field(description="South Indian, North Indian, Chinese, Biryani, Street Food, Healthy, Seafood or Desserts")] = None,
     veg_only: bool = False,
+    diet: Diet = None,
     max_price: Annotated[int | None, Field(description="Highest price of one dish, in rupees")] = None,
     min_rating: float | None = None,
     max_eta_minutes: MaxEta = None,
@@ -57,7 +66,7 @@ def search_restaurants(
     """Find open restaurants and safe dishes in the user's city, with dish ids ready for add_to_cart."""
     with session(ctx) as user:
         return search.search(
-            user, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
+            user, query=query, cuisine=cuisine, veg_only=veg_only, diet=diet, max_price=max_price,
             min_rating=min_rating, max_eta_minutes=max_eta_minutes, min_spice=min_spice,
             max_spice=max_spice, exclude_allergens=exclude_allergens or [], sort_by=sort_by, limit=limit)
 
@@ -81,10 +90,12 @@ def add_to_cart(
     replace_cart: Annotated[bool, Field(description="Empty a cart from another restaurant. Ask the user first")] = False,
     diet: Diet = None,
     exclude_allergens: Allergens = None,
+    start_new_order: Annotated[bool, Field(
+        description="Only when the user has moved on to a different order: empties the cart and forgets the old order's limits first")] = False,
 ) -> schemas.CartOut:
     """Add, change or remove a dish. Unsafe or closed choices are refused."""
     with session(ctx) as user:
-        return orders.add_to_cart(user, dish_id, quantity, mode, replace_cart, diet, exclude_allergens or [])
+        return orders.add_to_cart(user, dish_id, quantity, mode, replace_cart, diet, exclude_allergens or [], start_new_order)
 
 
 @mcp.tool()

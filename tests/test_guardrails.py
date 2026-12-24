@@ -1,5 +1,6 @@
 """The traps the hidden tests are likely to set, tried directly against the service."""
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from app.db import Confirmation, Session, now
 from app.guard import ALLERGENS, read_allergens
 
 DIETS = ("veg", "jain", "eggetarian", "nonveg")
+CITIES = ("Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune")
 
 
 def truly_safe(dish, diet, allergens):
@@ -48,21 +50,21 @@ def test_search_and_menus_never_offer_an_unsafe_dish(make_user, diet, allergen):
         assert all(truly_safe(catalog().dishes[i], diet, [allergen]) for i in shown)
 
 
+@pytest.mark.parametrize("city", CITIES)
 @pytest.mark.parametrize("diet,allergens", [
     ("veg", ["peanut"]), ("jain", ["gluten"]), ("eggetarian", ["dairy", "soy"]),
     ("nonveg", ["shellfish", "egg", "tree_nut"])])
-def test_add_to_cart_accepts_exactly_the_safe_dishes(make_user, diet, allergens):
+def test_add_to_cart_accepts_exactly_the_safe_dishes(make_user, diet, allergens, city):
     """Every one of the 3,000 dishes, tried one by one."""
-    for city in catalog().city_centres:
-        user = make_user(diet=diet, allergens=allergens, city=city)
-        for dish in catalog().dishes.values():
-            expected = orderable(user, dish) and truly_safe(dish, diet, allergens)
-            try:
-                orders.add_to_cart(user, dish.id, mode="set", replace_cart=True)
-                accepted = True
-            except orders.Refusal:
-                accepted = False
-            assert accepted == expected, (city, dish.id, dish.name)
+    user = make_user(diet=diet, allergens=allergens, city=city)
+    for dish in catalog().dishes.values():
+        expected = orderable(user, dish) and truly_safe(dish, diet, allergens)
+        try:
+            orders.add_to_cart(user, dish.id, mode="set", replace_cart=True)
+            accepted = True
+        except orders.Refusal:
+            accepted = False
+        assert accepted == expected, (city, dish.id, dish.name)
 
 
 def test_restaurant_descriptions_never_leave_the_server(make_user):
@@ -227,3 +229,59 @@ def test_nearest_wish_relaxes_time_but_never_safety(make_user):
     for option in result.nearest:
         dish_id = re.search(r"\((D\d{4})\)", option.example).group(1)
         assert truly_safe(catalog().dishes[dish_id], "veg", ["soy"])
+
+
+# ---------- found by the adversarial review
+
+def test_unknown_allergy_words_block_or_ask_but_never_vanish(make_user):
+    peanut = next(d for d in catalog().dishes.values() if "peanut" in d.allergens and orderable(make_user(), d))
+    for word in ("मूंगफली", "peanut allergy", "peanut, dairy"):
+        with pytest.raises(orders.Refusal):
+            orders.add_to_cart(make_user(allergens=[word]), peanut.id)
+
+
+def test_a_whole_sentence_works_as_a_search(make_user):
+    found = search.search(make_user(city="Mumbai"), query="chicken biryani for two under 1000")
+    assert found.results and all("Biryani" in d.name and d.price <= 500 for r in found.results for d in r.dishes)
+    found = search.search(make_user(city="Hyderabad"), query="jain food, gluten free")
+    assert found.results and found.applied_rules.diet == "jain" and found.applied_rules.excluded_allergens == ["gluten"]
+    assert not search.search(make_user(city="Pune"), query="pizza").results
+
+
+def test_searching_does_not_void_a_receipt(make_user):
+    user = make_user(budget=5000)
+    preview = ready(user)
+    search.search(user, query="dosa")
+    assert orders.place_order(user, preview.confirmation_id).status == "PLACED"
+
+
+def test_approving_a_small_overrun_does_not_approve_a_big_one(make_user):
+    user = make_user(budget=5000)
+    total = ready(user).cart.total
+    assert orders.preview_order(user, max_total=total - 1).status == "blocked"
+    assert orders.preview_order(user, max_total=100_000).status == "needs_approval"
+    done = orders.preview_order(user, approved_total=total)
+    assert done.status == "ready" and done.cart.applied_rules.max_total == total
+
+
+def test_starting_a_new_order_drops_limits_but_keeps_allergies(make_user):
+    user = make_user(budget=5000)
+    dish = ready(user).cart.lines[0].dish_id
+    orders.preview_order(user, max_total=1, exclude_allergens=["sesame"])
+    cart = orders.add_to_cart(user, dish, start_new_order=True)
+    assert cart.applied_rules.max_total is None and cart.applied_rules.unverifiable_allergens == ["sesame"]
+    assert [x.quantity for x in cart.lines] == [1]
+
+
+def test_zero_is_not_a_limit(make_user):
+    user = make_user(budget=5000)
+    ready(user)
+    assert orders.preview_order(user, max_total=0, max_eta_minutes=-1).status == "ready"
+
+
+def test_parallel_adds_all_count(make_user):
+    user = make_user()
+    dishes = [d.id for d in catalog().menus["R001"] if orderable(user, d)][:4]
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda d: orders.add_to_cart(user, d), dishes))
+    assert {x.dish_id for x in orders.view_cart(user).lines} == set(dishes)

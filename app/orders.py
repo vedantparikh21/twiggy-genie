@@ -48,7 +48,8 @@ def view_cart(user) -> schemas.CartOut:
 
 
 def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
-                replace_cart: bool = False, diet=None, exclude_allergens=()) -> schemas.CartOut:
+                replace_cart: bool = False, diet=None, exclude_allergens=(),
+                start_new_order: bool = False) -> schemas.CartOut:
     cat = catalog()
     dish = cat.dishes.get(dish_id)
     if dish is None:
@@ -60,6 +61,8 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
         raise Refusal("BAD_QUANTITY", f"Quantity must be between 1 and {config.MAX_QUANTITY}.",
                       "Use mode='set' with quantity=0 to remove a dish.")
 
+    if start_new_order:
+        clear_cart(user, keep_allergies=True)
     if diet or exclude_allergens:  # kept even if the dish is refused below
         remember(user, diet=diet, allergens=exclude_allergens)
     with Session.begin() as s:
@@ -93,11 +96,13 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
         return _view(user, cart)
 
 
-def clear_cart(user) -> None:
-    """Start a new wish: empty cart, empty contract. Only the web app offers this."""
+def clear_cart(user, keep_allergies: bool = False) -> None:
+    """Start a new wish: empty cart, empty contract. An assistant can do this too, but the
+    allergies it was told about stay: only the user, on the website, can clear those."""
     with Session.begin() as s:
         cart = load_cart(s, user, lock=True)
-        cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, {}, None, None
+        kept = {k: v for k, v in cart.rules.items() if k in ("allergens", "untracked")} if keep_allergies else {}
+        cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, kept, None, None
         void_confirmations(s, user)
 
 
@@ -177,7 +182,10 @@ def preview_order(user, max_total=None, max_eta_minutes=None, diet=None,
         void_confirmations(s, user)  # only the newest preview counts, so two ids can never place two orders
         failed = [c for c in checks if not c.passed]
         if any(c.severity == "hard" for c in failed):
-            return result("blocked", "Tell the user which check failed and fix the cart. Do not order.")
+            step = "Tell the user which check failed and fix the cart. Do not order."
+            if all(c.rule in ("price_limit", "delivery_time") for c in failed if c.severity == "hard"):
+                step += " Or, only if the user agrees to go over their limit, call preview_order again with the higher limit."
+            return result("blocked", step)
 
         if approvals := [c for c in failed if c.severity == "approval"]:
             # Approval only counts for a cart we already showed, so it takes two calls.
@@ -189,9 +197,10 @@ def preview_order(user, max_total=None, max_eta_minutes=None, diet=None,
                               f"agree, call preview_order again with approved_total={view.total}.")
             for check in approvals:
                 check.passed, check.detail = True, check.detail + " (you approved this)"
-                for name, rule in (("max_total", "price_limit"), ("max_eta_minutes", "delivery_time")):
-                    if check.rule == rule:  # the user agreed, so the contract itself changes
-                        cart.rules = cart.rules | {name: raised[name]}
+                for name, rule, agreed in (("max_total", "price_limit", view.total),
+                                           ("max_eta_minutes", "delivery_time", view.eta_minutes)):
+                    if check.rule == rule:  # the contract moves to what the user agreed to, not to what the tool asked
+                        cart.rules = cart.rules | {name: agreed}
 
         cart.rules = {k: v for k, v in cart.rules.items() if k != "asked_raise"}
         view.applied_rules = describe(rules_for(user, cart), cart.rules)

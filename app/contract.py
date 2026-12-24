@@ -46,8 +46,10 @@ def pin(cart: Cart, *, diet=None, allergens=(), max_total=None, max_eta_minutes=
         said["allergens"] = sorted(tracked | set(said.get("allergens", [])))
     if untracked:
         said["untracked"] = sorted(untracked | set(said.get("untracked", [])))
+        if len(said["untracked"]) > 20:  # refuse rather than quietly drop one
+            raise ValueError("That is too many different allergies for one order.")
     for name, value in zip(LIMITS, (max_total, max_eta_minutes)):
-        if value is None:
+        if value is None or value <= 0:  # models often send 0 for "not given"
             continue
         if user_said or name not in said or value <= said[name]:
             said[name] = value

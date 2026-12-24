@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, ForeignKey, String, create_engine, func, select, text
+from sqlalchemy import JSON, ForeignKey, String, create_engine, event, func, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .config import DATABASE_URL
@@ -14,6 +14,15 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 _connect_args = {"prepare_threshold": None} if DATABASE_URL.startswith("postgresql") else {}
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=_connect_args)
 Session = sessionmaker(engine, expire_on_commit=False)
+
+if engine.dialect.name == "sqlite":  # SQLite has no row locks, so changes take turns from the start
+    @event.listens_for(engine, "connect")
+    def _manual_begin(connection, _):
+        connection.isolation_level = None
+
+    @event.listens_for(engine, "begin")
+    def _begin(connection):
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 def now() -> datetime:
