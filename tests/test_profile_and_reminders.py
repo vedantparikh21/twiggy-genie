@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select, text
 
-from app import accounts, db, geo, orders, reminders, search, wish
+from app import accounts, api, db, geo, orders, reminders, search, wish
 from app.guard import read_allergens, tastes_in
 from app.main import create_app
 
@@ -181,6 +181,7 @@ def test_a_dish_sold_only_by_a_place_closed_for_good_gets_no_ping(monkeypatch):
 @pytest.fixture
 def chat(monkeypatch):
     at(monkeypatch, 8)
+    api._hits.clear()  # many sign-ups a minute from one address are refused, here too
     with TestClient(create_app()) as client:
         email = f"user{datetime.now().timestamp()}@example.com"
         client.post("/api/signup", json={"email": email, "password": "correct-horse", "profile": {"diet": "veg", "city": "Mumbai"}})
@@ -240,6 +241,38 @@ def test_an_edit_beside_a_reminder_is_not_lost(chat, monkeypatch):
     chat.say("yes")
     chat.say("cancel my order and ping me when pizza is available")
     assert chat.get("/api/orders").json()[0]["status"] == "CANCELLED"
+
+
+@pytest.mark.parametrize("said", ["stop reminding me but don't cancel my order", "don't cancel my order", "order cancel mat karo",
+                                  "ping me when pizza is available, and please don't cancel my order"])
+def test_an_order_is_not_cancelled_by_asking_to_keep_it(chat, monkeypatch, said):
+    at(monkeypatch, 12)
+    chat.say("idli sambar"), chat.say("yes")
+    chat.say(said)
+    assert chat.get("/api/orders").json()[0]["status"] != "CANCELLED"
+
+
+def test_one_verb_can_cancel_both(chat, monkeypatch):
+    at(monkeypatch, 12)
+    chat.say("idli sambar"), chat.say("yes")
+    chat.say("cancel my reminders and my order")
+    assert chat.get("/api/orders").json()[0]["status"] == "CANCELLED"
+
+
+@pytest.mark.parametrize("said", ["ping me when pizza is available so I can order two plates", "stop reminding me but don't remove the idli",
+                                  "ping me when pizza is available, I want two plates of it"])
+def test_words_about_the_reminder_leave_the_cart_alone(chat, monkeypatch, said):
+    at(monkeypatch, 12)
+    chat.say("idli sambar")
+    chat.say(said)
+    assert [x["quantity"] for x in chat.get("/api/cart").json()["lines"]] == [1]
+
+
+def test_genie_says_which_reminders_are_left(chat):
+    chat.say("remind me when khichdi is available")
+    assert "no more pings" in chat.say("stop reminding me, I already ate a dosa") and chat.waiting() == []
+    chat.say("remind me when khichdi is available"), chat.say("remind me when idli is available")
+    assert "still watching for idli" in chat.say("cancel my khichdi reminder")
 
 
 def test_nobody_is_told_to_say_yes_to_a_blocked_receipt(chat, monkeypatch):

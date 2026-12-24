@@ -47,4 +47,6 @@ Deadline: 26 Dec 2026, 11:59 PM IST. The live link must stay up until 31 Jan 202
 - **A taste treated as an allergy, then the reverse.** "Not allergy but not too spicy" in the allergy box became an allergy nobody
   could verify. The first fix cut out taste phrases, and a review showed it also cut "I love fish but it gives me a rash". Now
   an entry is a taste only if every word in it is a taste word; anything else stays an allergy.
+- **A list that lost its first half.** Reading "chicken allergy" broke "egg and chicken allergy": the egg was dropped. Three reviews had
+  each found a few such sentences, so now a test tries every pair of foods in every sentence shape. It found two more kinds at once.
 - **Lost items.** Four parallel adds on SQLite kept one dish. Changes to a cart now take turns.

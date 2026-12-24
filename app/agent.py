@@ -363,9 +363,10 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
 
 def _still_asks(rest: str) -> bool:
     """Is there a request beside the reminder that names no dish: "make it two", "cancel my order", "something spicy"?"""
-    also = wish.read(rest)
-    return bool(also.quantity or also.min_spice or also.max_spice
-                or re.search(r"\b(?:cancel|remove|delete|hata\w*|swap|replace|change|track|where|show|add|make it)\b", rest))
+    rest = basic.KEEP.sub(" ", rest)
+    also = wish.read(rest)  # a bare "two plates" beside a reminder is about the watched dish, not the cart
+    return bool(also.min_spice or also.max_spice or re.search(
+        r"\b(?:cancel|remove|delete|hata\w*|swap|replace|change|track|where|show|add|more|another|extra|make (?:it|that|them)|kar do)\b", rest))
 
 
 def _remind(user, chat: dict, text: str) -> tuple[str, str]:
@@ -374,8 +375,8 @@ def _remind(user, chat: dict, text: str) -> tuple[str, str]:
     if reminders.asks_to_stop(text):
         about, rest = reminders.cut_stop(text)
         rest = rest if _still_asks(rest) or basic.wanted_words(rest) and re.search(r"\b(?:get|give|bring|send|find|order)\b", rest) else ""
-        reminders.stop_said(user, about if rest else text)
-        return "Done, no more pings.", rest
+        left = reminders.stop_said(user, about)
+        return f"Done. I am still watching for {', '.join(left)}." if left else "Done, no more pings.", rest
     asked = reminders.read(text, [m["content"] for m in chat["messages"][-12:] if m["role"] == "user"])
     if not asked:
         return "", text

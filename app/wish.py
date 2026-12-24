@@ -98,17 +98,22 @@ _AVOID = [re.compile(p) for p in (
     rf"\b{_LISTED}\s+se\s+(?:problem|dikkat|pareshani)\b(?!\s+(?:nahi|nahin)\b)",
     rf"\b{_LISTED}\s+(?:makes?|gives?)\s+(?:me|my|us|him|her|them)\b",
     rf"\b({_FULL}(?:(?:{_SEP}|\s+){_FULL})*+)[\s-]*(?:(?:se|ki|ka|ke)\s+)?(?:al+erg(?:y|ies|ic)|intoleran(?:t|ce))\b")]
+_ODD_ALLERGENS = {"fish", "sesame", "til", "mustard", "mushroom", "coconut", "corn", "celery", "kiwi", "strawberry", "banana",
+                  "mango", "tomato", "garlic", "onion", "msg", "chickpea", "lentil", "besan", "sulphite", "sulfite"}
+# Food on this menu that people can be allergic to, though the word alone is usually a wish.
+_INGREDIENTS = {"chicken", "mutton", "meat", "rice", "paneer", "aloo", "potato", "gobi", "palak", "rajma", "dal"}
+_NAMED = _any(_ODD_ALLERGENS | _INGREDIENTS)
+_GOES_ON = set("so also too both bhi hai hoon i get can find show then severely".split())
+_WISHES = set("want get me order need send give find some with plate plates one two ek do chahiye".split())
 _DENIED = re.compile(  # "no allergies", "not allergic to nuts"
     r"\bal+erg(?:y|ies|ic)\s+(?:(?:bhi|to)\s+)?(?:nahi|nahin|none|nil)\b|"
-    r"\b(?:no longer|not|no|zero|never|don'?t have|do not have|ha(?:ve|s)n'?t(?: got)?|(?:none of us|nobody|no one)(?: here| at home)? (?:has|have|is))"
-    rf"\s+(?:any |an? )?(?:(?:food|known|{_FULL}) ){{0,2}}al+erg\w*"
+    r"\b(?:no longer|not|no|zero|never(?: had| have)?|don'?t have|do not have|ha(?:ve|s)n'?t(?: got)?|(?:none of us|nobody|no one)(?: here| at home)? (?:has|have|is))"
+    rf"\s+(?:any |an? )?(?:(?:food|known|{_FULL}|{_NAMED}) ){{0,2}}al+erg\w*"
     rf"(?:\s+to\s+(?:any\s+)?{_FULL}(?:{_SEP}{_FULL})*+)?")
 _ALLERGY = re.compile(r"\b(?:al+erg(?:ic|y|ies)|intoleran(?:t|ce)(?=\s+(?:to|of)\b))\b(\s*:|\s+(?:to|of|is|are|include)\b)?")
 _LEAD = re.compile(r"^[\s:=\-]*+(?:(?:to|of|is|are|include|both|all|any|some|the|hai|hain|and|also|from)\b[\s:]*+)*+")
-_ODD_ALLERGENS = {"fish", "sesame", "til", "mustard", "mushroom", "coconut", "corn", "celery", "kiwi", "strawberry", "banana",
-                  "mango", "tomato", "garlic", "onion", "msg", "chickpea", "lentil", "besan", "sulphite", "sulfite"}
 _NOT_ALLERGENS = set("""my an any no the have food severe your with and or a i is so because of this that it bad mild some known
-    every mujhe mera meri mere usko koi bad serious what which has had mention mentioned se to anything something everything many few other""".split())
+    every without mujhe mera meri mere usko koi bad serious what which has had mention mentioned se to anything something everything many few other""".split())
 
 
 @functools.cache
@@ -120,9 +125,29 @@ def _dish_words() -> set[str]:
 def _starts_with_allergen(words: list[str]) -> int:
     """How many leading words name an allergen; 0 if the phrase is a dish ("butter chicken")."""
     size = next((n for n in (3, 2, 1) if len(words) >= n and lookup_allergen(" ".join(words[:n]))), 0)
-    if not size and words and words[0].removesuffix("s") in _ODD_ALLERGENS:
+    if not size and words and (words[0].removesuffix("s") in _ODD_ALLERGENS or words[0] in _INGREDIENTS and (
+            len(words) == 1 or words[1] in _GOES_ON)):  # "allergic to peanuts, chicken please" asks for chicken
         size = 1
     return 0 if len(words) > size and words[size] in _dish_words() else size
+
+
+def _listed_before(t: str) -> set[str]:
+    """The rest of the list in "an egg, fish and chicken allergy", read backwards from its last member."""
+    found: set[str] = set()
+    *parts, last = re.split(_SEP, re.split(r"[.;!?:]|\bbut\b", t[-100:])[-1])
+    if last.strip():
+        return found
+    for part in reversed(parts):
+        words = part.split()
+        size = next((n for n in (3, 2, 1) if len(words) >= n and lookup_allergen(" ".join(words[-n:]))), 0)
+        if not size and words and re.fullmatch(_NAMED, words[-1]) and (len(words) == 1 or words[-2] not in _dish_words() | _WISHES):
+            size = 1  # but not the chicken of "butter chicken and peanut allergy" or "get me chicken, peanut allergy"
+        if not size:
+            break
+        found.add(" ".join(words[-size:]))
+        if len(words) > size:
+            break
+    return found
 
 
 def _allergies(t: str) -> set[str]:
@@ -135,13 +160,19 @@ def _allergies(t: str) -> set[str]:
     for word, allergen in (("eggless", "egg"), ("celiac", "gluten"), ("coeliac", "gluten")):
         if re.search(rf"\b{word}\b", t):
             found.add(allergen)
-    for m in re.finditer(r"\b([a-z]{3,})\s+(?:(?:se|ki|ka|ke)\s+)?allerg(?:y|ic)\b", t):  # "sesame allergy"
-        # "chicken allergy" counts, though chicken is a dish. "No rice allergy" and "one dosa, allergy hai peanut se" do not.
-        only_a_dish = m[1] in _dish_words() - _ODD_ALLERGENS and (
-            t[:m.start()].endswith("no ") or re.match(r"\s*hai [a-z ]{3,30} se\b", t[m.end():]))
-        if m[1] not in _NOT_ALLERGENS and not lookup_allergen(m[1]) and not only_a_dish:
-            if re.match(r"\s*(?:$|[.,;!?]|please|hai|hoon|and|aur|so)", t[m.end():]) and "allergy" in m[0]:
-                found.add(m[1])
+    for m in re.finditer(r"\b([a-z]{3,})[\s-]+(?:(?:se|ki|ka|ke)\s+)?al+erg(?:y|ies|ic)\b", t):  # "sesame allergy"
+        word, after = m[1], t[m.end():]
+        if re.match(r"\s*hai [a-z ]{3,30} se\b", after) and word not in _ODD_ALLERGENS:
+            continue  # "one dosa, allergy hai peanut se"
+        if re.fullmatch(_NAMED, word):  # an allergy whatever follows, except "allergy friendly" and "allergic to nuts"
+            named = not re.match(r"[\s-]*(?:friendly|safe|free|info\w*|details?|to|of)\b", after)
+        else:
+            named = (word not in _NOT_ALLERGENS and not lookup_allergen(word) and not (word in _dish_words() and t[:m.start()].endswith("no "))
+                     and "allergy" in m[0] and re.match(r"\s*(?:$|[.,;!?]|please|hai|hoon|and|aur|so)", after))
+        if named:
+            found.add(word)
+        if named or lookup_allergen(word):
+            found |= _listed_before(t[:m.start()])
     found.update(w for w in re.findall(r"([\u0900-\u097F]+) se al+erg", t) if w not in ("चीज", "चीज़", "इस", "उस", "इन", "किसी"))
     for m in list(_ALLERGY.finditer(t))[:8]:
         rest = re.split(r"[.;!?\n]|\bbut\b", t[m.end():])[0]

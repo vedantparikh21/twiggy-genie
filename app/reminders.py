@@ -31,6 +31,8 @@ _ASKS = [re.compile(p) for p in (
     r"([a-z ]{0,40})\bjab(?: bhi)?\b([a-z ]*?)\b(?:mil\w*|available|khul\w*|aa(?:ye|yega|jaye)\w*)\b[a-z ,]*?\b(?:bata\w*|yaad|remind|ping)\b[a-z ]*")]
 _STOP = re.compile(r"\b(?:(?:stop|cancel|no more|remove|delete)\s+(?:(?:the|my|any|all|those|these|sending|giving|me)\s+)*(?:(?!order|it|and)\w+\s+)?"
                    r"|(?:don'?t|do not)\s+)(?:remind\w*|ping\w*|notif\w*|alert\w*)\b")
+# "... so I can order two plates of it" is the reason for the ping, not a second request.
+_WHY = re.compile(r"^[\s,]*(?:(?:so(?: that)?|because) (?:i|we)\b|to (?:order|get|buy|have|eat)\b).*?(?=[,.;!?]| and (?:cancel|make|remove|change|add|swap)\b|$)")
 _NOT_A_DISH = set("it that this they them these those the a an some any my your you we i is are one again food something please s".split())
 
 
@@ -46,7 +48,10 @@ def cut_stop(text: str) -> tuple[str, str]:
     """("stop reminding me about khichdi", everything else the message says)."""
     t = _clean(text)
     m = re.search(_STOP.pattern + r"(?: (?:me|us)\b)?(?: (?:about|for|of|when|if|once|\d+ times)\b.*?(?=[,.;!?]| and | but |$))?", t)
-    return m[0], f"{t[:m.start()]} {t[m.end():]}".strip(" ,.")
+    rest = f"{t[:m.start()]} {t[m.end():]}".strip(" ,.")
+    if re.match(r"cancel|remove|delete", m[0]):  # "cancel my reminders and my order": one verb for both
+        rest = re.sub(r"^(?:and |also |, ?)*(?:my|the) order(?= (?:too|also|please|as well)\b|[,.;!?]|$)", "cancel my order", rest)
+    return m[0], rest
 
 
 def read(text: str, earlier: list[str] = ()) -> tuple[list[str], str] | None:
@@ -56,7 +61,7 @@ def read(text: str, earlier: list[str] = ()) -> tuple[list[str], str] | None:
     m = next((m for p in _ASKS if (m := p.search(t))), None)
     if not m or re.search(r"\b(?:my|the|mera) order\b|\bdeliver", m[0]):
         return None
-    rest = f"{t[:m.start()]} {t[m.end():]}".strip(" ,.")
+    rest = f"{t[:m.start()]} {_WHY.sub(' ', t[m.end():])}".strip(" ,.")
     parts = [g for g in reversed(m.groups()) if g]
     if parts and not basic.wanted_words(search._named_restaurants(parts[0], "")[2]) and (
             any(search._named_restaurants(parts[0], "")[:2])
@@ -124,13 +129,16 @@ def stop(user, reminder_id: int) -> None:
         s.execute(delete(Reminder).where(Reminder.user_id == user.id, Reminder.id == reminder_id))
 
 
-def stop_said(user, text: str) -> None:
-    """"Cancel my khichdi reminder" stops that one, "stop reminding me" stops them all."""
-    named = search._words(basic.dish_words(text))
+def stop_said(user, text: str) -> list[str]:
+    """"Cancel my khichdi reminder" stops that one, "stop reminding me" stops them all. Returns what is still watched."""
+    named, left = search._words(basic.dish_words(text)), []
     with Session.begin() as s:
         for x in s.scalars(select(Reminder).where(Reminder.user_id == user.id)):
             if not named or named & search._words(x.dish):
                 s.delete(x)
+            else:
+                left.append(x.dish)
+    return left
 
 
 def check(user) -> dict:

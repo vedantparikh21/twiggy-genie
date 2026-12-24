@@ -16,6 +16,10 @@ _CUISINES = {"chinese": "Chinese", "south indian": "South Indian", "north indian
 _AVOIDED = re.compile(r"\b(?:no|not|without|allergic to|avoid|bina)\b.*?(?=[,.;!?]|\b(?:but|get|give|want|please|under|order|add)\b|$)")
 _REMOVE = re.compile(r"\b(?:remove|cancel|delete|drop|hatao|hata do|nahi chahiye|(?:don'?t|do not) want)\b")
 
+# "Don't cancel my order", "I don't want to remove it", "cancel mat karo": the opposite of a request.
+KEEP = re.compile(r"\b(?:don'?t|do not|never|not)\s+(?:(?:want|you|to|please|ever)\s+)*(?:cancel|remove|delete|drop)\b.*?(?=[,.;!?]|\b(?:but|and|just)\b|$)"
+                  r"|\b(?:(?:my|the|mera|meri) )?(?:order )?(?:cancel|remove|delete|drop) (?:mat|na|nahi|nahin)\b(?: kar\w*)?(?! hu[ai])")
+
 
 def dish_words(text: str) -> str:
     """The words of a message that appear in dish names."""
@@ -35,7 +39,7 @@ def cuisine_in(text: str) -> str | None:
 
 
 async def reply(turn, user, text: str, wish: Wish) -> str:
-    t = to_latin(text.lower())
+    t, kept = KEEP.subn(" ", to_latin(text.lower().replace("’", "'")))
     if re.search(r"\b(?:track|status|where(?:'s| is))\b.*\border\b|\border kahan\b", t):
         ok, order = await turn.call("track_order")
         return NOTE + (f"Order {order['order_id']} is {order['status'].replace('_', ' ').lower()}." if ok
@@ -71,6 +75,8 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         if cart["lines"] and re.search(r"\b(?:yes|ok|okay|sure|haan|ji|order|place|confirm|mangwa\w*)\b", t) \
                 and not re.search(r"\b(?:no|not|nahi|nahin|mat|wait)\b|n't\b", t):  # shows the receipt again; the next yes orders it
             return NOTE + verdict(*await turn.call("preview_order"), "Here is your order")
+        if kept:
+            return NOTE + "All right, I have not cancelled or removed anything."
         return NOTE + "Happy to help! What are you in the mood for: a dish, a cuisine or a price?"
 
     quantity = wish.quantity or 1
