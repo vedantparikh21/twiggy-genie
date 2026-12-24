@@ -11,7 +11,7 @@ from .config import DATABASE_URL
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 # Neon's pooled connections do not support server-side prepared statements.
-_connect_args = {"prepare_threshold": None} if DATABASE_URL.startswith("postgresql") else {}
+_connect_args = {"prepare_threshold": None, "connect_timeout": 10} if DATABASE_URL.startswith("postgresql") else {}
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=_connect_args)
 Session = sessionmaker(engine, expire_on_commit=False)
 

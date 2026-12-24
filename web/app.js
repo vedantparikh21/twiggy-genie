@@ -31,6 +31,7 @@ async function api(path, method = "GET", body) {
 }
 
 function sessionEnded() {
+  closeStreams();
   if ($("app").hidden) return;
   $("app").hidden = $("nav").hidden = true;
   $("welcome").hidden = false;
@@ -149,6 +150,13 @@ function receipt(p) {
     action && el("button", { className: "primary", textContent: action, onclick: () => send("confirm this receipt", action) }));
 }
 
+const streams = new Map();  // order id -> its one live stream; a browser allows only six per site
+function closeStreams() { streams.forEach((s) => s.close()); streams.clear(); }
+async function showActiveOrder() {
+  const [latest] = await api("/orders");
+  if (latest && !["DELIVERED", "CANCELLED"].includes(latest.status)) log.append(tracker(latest));
+}
+
 function tracker(order) {
   const names = Object.keys(STAGES), list = el("ol", {}, ...names.map((s) => el("li", { textContent: STAGES[s] })));
   const cancel = el("button", { textContent: "Cancel order", onclick: async () => {
@@ -160,10 +168,18 @@ function tracker(order) {
     title.textContent = `${order.restaurant_name}, ${rupees(order.total)}: ${STAGES[status] || "Cancelled"}`;
     [...list.children].forEach((li, i) => { li.className = i < at || status === "DELIVERED" ? "done" : i === at ? "now" : ""; });
     cancel.hidden = at < 0 || at > 2;
-    if (at < 0 || status === "DELIVERED") source.close();
+    if (at < 0 || status === "DELIVERED") { streams.get(order.order_id)?.close(); streams.delete(order.order_id); }
   };
-  const source = new EventSource(`/api/orders/${order.order_id}/events`);
-  source.onmessage = (e) => show(JSON.parse(e.data).status);
+  const listen = () => {
+    streams.get(order.order_id)?.close();
+    const source = new EventSource(`/api/orders/${order.order_id}/events`);
+    streams.set(order.order_id, source);
+    source.onmessage = (e) => show(JSON.parse(e.data).status);
+    source.onerror = () => {  // browsers retry a dropped line, but give up after an error page (a restarting server)
+      if (source.readyState === EventSource.CLOSED) setTimeout(() => { if (streams.get(order.order_id) === source && box.isConnected) listen(); }, 5000);
+    };
+  };
+  listen();
   log.querySelector(`[data-order="${order.order_id}"]`)?.remove();
   box.dataset.order = order.order_id;
   show(order.status);
@@ -250,7 +266,7 @@ function speak(text) {
 
 // ---------- header and dialogs
 document.querySelectorAll("[data-close]").forEach((b) => b.onclick = () => b.closest("dialog").close());
-$("new-wish").onclick = async () => { showCart(await api("/chat/reset", "POST")); log.replaceChildren(); greet(); };
+$("new-wish").onclick = async () => { showCart(await api("/chat/reset", "POST")); closeStreams(); log.replaceChildren(); greet(); await showActiveOrder(); };
 $("logout").onclick = async () => { await api("/logout", "POST"); location.reload(); };
 $("open-profile").onclick = async () => { $("edit-profile").replaceChildren(profileFields(await api("/profile"))); $("profile-dialog").showModal(); };
 $("profile-form").onsubmit = async (event) => {
@@ -280,12 +296,12 @@ function greet() {
 async function open() {
   let past;
   try { past = await api("/chat"); } catch (e) { $("welcome").hidden = false; return; }
+  closeStreams();
   $("welcome").hidden = true; $("app").hidden = $("nav").hidden = false;
   log.replaceChildren(); showCart(past.cart);
   past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", m.content === "confirm this receipt" ? "Yes" : m.content));
   if (!past.messages.length) greet();
-  const [latest] = await api("/orders");
-  if (latest && !["DELIVERED", "CANCELLED"].includes(latest.status)) log.append(tracker(latest));
+  await showActiveOrder();
   scroll();
 }
 open();

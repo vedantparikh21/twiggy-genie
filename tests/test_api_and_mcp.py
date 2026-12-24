@@ -134,3 +134,13 @@ def test_visitors_behind_one_proxy_do_not_share_a_limit(base_url):
     codes = [httpx.post(f"{base_url}/api/guest", json={}, headers={"X-Forwarded-For": f"203.0.113.{i}, 10.0.0.1"}).status_code
              for i in range(22)]
     assert set(codes) == {201}
+
+
+def test_uptime_monitors_and_link_checkers_get_an_answer(base_url):
+    assert [httpx.head(f"{base_url}{path}").status_code for path in ("/", "/api/health")] == [200, 200]
+
+
+def test_the_docs_page_can_log_in(base_url):
+    spec = httpx.get(f"{base_url}/openapi.json").json()
+    assert spec["components"]["securitySchemes"]["HTTPBearer"]["scheme"] == "bearer"
+    assert spec["paths"]["/api/cart"]["get"]["security"]

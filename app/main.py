@@ -1,4 +1,5 @@
 """One service: REST API, MCP endpoint and the Genie web app."""
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy.exc import OperationalError
 from starlette.concurrency import run_in_threadpool
 
 from . import api, auth, chat
@@ -52,8 +54,16 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        init_db()
-        catalog()
+        for attempt in range(5):  # a sleeping free database may refuse the first call
+            try:
+                init_db()
+                catalog()
+                break
+            except OperationalError:
+                if attempt == 4:
+                    raise
+                print("Database not ready, trying again", flush=True)
+                await asyncio.sleep(3)
         async with mcp.session_manager.run():
             yield
 
@@ -86,6 +96,7 @@ def create_app() -> FastAPI:
         status = 404 if exc.code in ("UNKNOWN_DISH", "ORDER_NOT_FOUND") else 409
         return JSONResponse({"code": exc.code, "message": exc.message, "hint": exc.hint}, status)
 
+    @app.head("/", include_in_schema=False)
     @app.get("/", include_in_schema=False)
     def home():
         return FileResponse(WEB / "index.html")

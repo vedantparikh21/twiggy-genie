@@ -2,7 +2,8 @@
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -20,11 +21,11 @@ def limit(per_minute: int, per_user: bool = False):
     By address before login; by user after it, because one campus shares one address. The address is
     the first X-Forwarded-For entry: behind Render the last one is Render's own proxy. A visitor can fake
     it to dodge this brake, which is better than strangers sharing one quota."""
-    def check(request: Request, authorization: str | None = Header(None), session: str | None = Cookie(None)):
+    def check(request: Request, session: str | None = Cookie(None)):
         forwarded = request.headers.get("x-forwarded-for", "")
         who = forwarded.split(",")[0].strip() or (request.client.host if request.client else "?")
         if per_user:
-            who = auth.bearer(authorization) or session or who
+            who = auth.bearer(request.headers.get("authorization")) or session or who
         window = _hits[f"{request.url.path}:{who}"]
         now = time.monotonic()
         while window and now - window[0] > 60:
@@ -38,8 +39,10 @@ def limit(per_minute: int, per_user: bool = False):
     return Depends(check)
 
 
-def current_token(authorization: str | None = Header(None), session: str | None = Cookie(None)) -> str | None:
-    return auth.bearer(authorization) or session
+def current_token(bearer: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
+                  session: str | None = Cookie(None)) -> str | None:
+    """A bearer token (also the Authorize button in /docs) or the website's cookie."""
+    return bearer.credentials if bearer else session
 
 
 def current_user(token: str | None = Depends(current_token)) -> User:
@@ -98,8 +101,10 @@ def _profile(user: User) -> dict:
                                           "budget", "city", "address", "lat", "lng", "is_eval")}
 
 
+@router.head("/health", include_in_schema=False)
 @router.get("/health")
-def health():
+async def health():
+    """For uptime monitors. Async and without the database, so a slow database cannot make it fail."""
     return {"ok": True}
 
 
