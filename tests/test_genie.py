@@ -236,3 +236,76 @@ def test_code_tells_the_model_when_there_is_enough_to_act_on(genie):
     assert not genie.script.must_act
     genie("something nice", "ok")
     assert "enough to act on" not in genie.script.seen[0][0][0]["content"] and not genie.script.must_act
+
+
+# ---------- found by the second review
+
+@pytest.mark.parametrize("question,answer", [
+    ("Shall I also add a filter coffee?", "yes, go ahead"), ("Shall I go ahead and swap it for a milder one?", "yes"),
+    ("Shall I order a raita with that?", "yes"), ("Let me know if you'd like a coffee too.", "yes please"),
+    ("क्या मैं कॉफी भी ऑर्डर करूँ?", "हाँ"), ("Say yes to order.", "ha ha ha")])
+def test_only_a_yes_to_the_order_orders(genie, question, answer):
+    genie("a dosa", [DOSA], question)
+    genie(answer, "Sure.")
+    assert genie.orders() == []
+
+
+def test_naming_the_order_always_works(genie):
+    genie("a dosa", [DOSA], "Shall I also add a filter coffee?")
+    genie("no, just place the order", "Say yes to order.")
+    genie("place the order")
+    assert len(genie.orders()) == 1
+
+
+def test_small_talk_does_not_break_the_receipt(genie):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    assert receipts(genie("looks good", "Great! Say yes to order.")) == ["ready"]  # code shows and arms it again
+    genie("yes")
+    assert len(genie.orders()) == 1
+
+
+def test_a_complaint_about_time_does_not_loosen_the_limit(genie):
+    genie("a dosa in 25 minutes", [DOSA], "That takes longer.")
+    genie("so 45 minutes?", "Yes.")
+    assert genie.cart()["applied_rules"]["max_eta_minutes"] == 25
+    genie("45 minutes is fine", "Ok.")
+    assert genie.cart()["applied_rules"]["max_eta_minutes"] == 45
+
+
+def test_basic_mode_handles_short_plain_messages(genie):
+    genie("no dairy, get me a masala dosa under 400")
+    first = genie.cart()["lines"][0]
+    assert "Masala Dosa" in first["name"] and "dairy" not in first["allergens"]
+    genie("add one more")
+    assert genie.cart()["lines"][0]["quantity"] == 2
+    genie("is it spicy?")
+    assert genie.cart()["lines"][0]["quantity"] == 2
+    genie("remove the dosa")
+    genie("डोसा चाहिए")
+    assert "Dosa" in genie.cart()["lines"][0]["name"]
+
+
+def test_basic_mode_never_shows_hints_meant_for_programs(genie):
+    genie("masala dosa")
+    for text in ("gulab jamun", "20 dosas", "add 20 more", "cancel my order"):
+        assert "replace_cart" not in said(genie(text)) and genie.orders() == []
+
+
+def test_basic_mode_can_cancel_an_order(genie):
+    genie("masala dosa")
+    genie("yes")
+    assert "is cancelled" in said(genie("cancel my order")) and genie.orders()[0]["status"] == "CANCELLED"
+
+
+def test_a_cancel_is_reported_even_if_the_models_run_out(genie, monkeypatch):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    genie("yes")
+    script = Script([("cancel_order", {"order_id": genie.orders()[0]["order_id"]})])
+
+    async def one_step(messages, tools, must_act):
+        if not script.steps:
+            raise llm.NoModelAvailable
+        async for piece in script.stream(messages, tools):
+            yield piece
+    monkeypatch.setattr(agent.llm, "stream", one_step)
+    assert "is cancelled" in said(genie("cancel it"))

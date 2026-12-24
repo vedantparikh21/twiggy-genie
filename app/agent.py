@@ -45,7 +45,7 @@ How to order:
 - "spicy" is min_spice 3; "less spicy" is max_spice at least one below the current dish. "light" suggests cuisine Healthy or low spice.
 - To change a quantity use mode "set". To swap, add the new dish, then set the old one to quantity 0.
 - All dishes in a cart come from one restaurant. If a tool says DIFFERENT_RESTAURANT, search again inside the cart's restaurant or ask.
-- After a cart change the app shows the user a receipt with every price and check. Do not repeat it. Say what you picked and why, then ask them to say yes to order.
+- After a cart change the app shows the user a receipt with every price and check. Do not repeat it. Say what you picked and why, then end with "Say yes to order." in the reply language. Ask or offer nothing else in that message.
 - You cannot place orders. Never say an order is placed, confirmed or on its way unless track_order says so.
 - If the receipt is blocked or needs approval, say exactly why and offer one fix.
 
@@ -67,16 +67,21 @@ def _options(name: str, data: dict) -> list[str]:
     return []
 
 
+def _notes(data: dict) -> list[str]:
+    """Starting a new order is the user's button here, so the model is not told about it."""
+    return [n for n in data.get("notes") or [] if "start_new_order" not in n]
+
+
 def _for_model(name: str, data: dict) -> str:
     """Short text instead of nested JSON: fewer tokens, and no confirmation id."""
     if options := _options(name, data):
-        extra = data.get("notes") or []
+        extra = _notes(data)
         if name == "get_menu" and not data["open_now"]:
             extra = ["This restaurant is closed."]
         return "\n".join([*extra, *options])
     if name == "search_restaurants":
         nearest = [f"Nearest: {n['change']} -> {n['example']}" for n in data["nearest"]]
-        return "\n".join(["No match.", *data["notes"], *nearest])
+        return "\n".join(["No match.", *_notes(data), *nearest])
     if "checks" in data:
         failed = [f"{c['severity']}: {c['detail']}" for c in data["checks"] if not c["passed"]]
         offer = " Only the user's own limit is in the way: offer to raise it for this order." if over_limit(data) else ""
@@ -182,7 +187,7 @@ class Turn:
     def __init__(self, mcp: Client, chat: dict):
         self.mcp, self.chat = mcp, chat
         self.events: list[dict] = []
-        self.calls, self.placed, self.preview, self.changed = 0, False, None, False
+        self.calls, self.placed, self.preview, self.changed, self.cancelled = 0, False, None, False, None
 
     async def call(self, name: str, /, **args) -> tuple[bool, dict | str]:
         """Call one MCP tool and record it for the visible trace."""
@@ -207,6 +212,8 @@ class Turn:
             self.events.append({"type": "cart", "cart": data})
         elif "order_id" in data:
             self.events.append({"type": "order", "order": data})
+            if name == "cancel_order":
+                self.cancelled = data["order_id"]
         return ok, data
 
     async def add(self, **args) -> tuple[bool, dict | str]:
@@ -228,6 +235,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     pending, chat["pending"] = chat["pending"], None  # a "yes" only counts straight after a receipt
     if pending:  # stored at once: if this turn breaks, a later "ok" must not find the old receipt armed
         await run_in_threadpool(save_chat, user, chat)
+    typed_yes = True  # may a bare "yes" answer this turn? Decided before any fixed hint is added
     said, usage = "", {"model": "rules", "tokens_in": 0, "tokens_out": 0, "llm_calls": 0}
 
     transport = httpx2.ASGITransport(app=app)
@@ -243,11 +251,16 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                 said = "That receipt is no longer current, so I ordered nothing just now. " + (
                     "Please check this one." if ok else "Your cart is empty.")
             elif pending and (text.strip().lower() == CONFIRM or wish.is_yes(text)
-                              and (pending.get("typed_yes", True) or wish.names_the_order(text))):
+                              and (pending.get("typed_yes", True) or wish.orders_by_name(text))):
                 said = await _consent(turn, user, pending)
             else:
                 wished = wish.read(text)
-                if clauses := wished.clauses():
+                clauses = wished.clauses()
+                if "max_eta_minutes" in clauses and not wish.changes_a_limit(text):
+                    before = (await run_in_threadpool(orders.view_cart, user)).applied_rules.max_eta_minutes
+                    if before and clauses["max_eta_minutes"] > before:  # "why 45 minutes?" does not loosen a limit
+                        del clauses["max_eta_minutes"]
+                if clauses:
                     rules, limits = await run_in_threadpool(lambda: contract.remember(user, user_said=True, **clauses))
                     yield {"type": "contract", "contract": contract.describe(rules, limits).model_dump()}
                 try:
@@ -256,7 +269,12 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             said += event["delta"]
                         yield event
                 except llm.NoModelAvailable:
-                    if turn.changed:  # the models ran out half way: report what was done, do not do it twice
+                    typed_yes = wish.asks_only_to_order(said)
+                    if turn.cancelled:
+                        extra = f"Order {turn.cancelled} is cancelled."
+                        said += extra
+                        yield {"type": "text", "delta": extra}
+                    elif turn.changed:  # the models ran out half way: report what was done, do not do it twice
                         extra = basic.verdict(True, turn.preview, "I updated your cart") if turn.preview else "I updated your cart."
                         said += extra
                         yield {"type": "text", "delta": extra}
@@ -270,21 +288,22 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     if not said:
                         said = "Sorry, I lost my thread there. Could you say that again?"
                         yield {"type": "text", "delta": said}
-                    elif _claims_order(said):
-                        ok = True
-                        if not turn.preview:  # "Done, placed!" without any receipt: show the real state
+                    else:
+                        claimed = wish.claims_an_order(said)
+                        if not turn.preview and (claimed or wish.invites_an_order(said)):
+                            # "Say yes!" or "Done, placed!" without a receipt: show and arm the real one.
                             ok, _ = await turn.call("preview_order")
                             events = turn.drain()
                             for event in events if ok else []:  # an empty cart is not worth showing as an error
                                 yield event
-                        if ok:
-                            fix = " (To be clear: what is in your cart is not ordered yet.)"
-                            said += fix
-                            yield {"type": "text", "delta": fix}
-                    if turn.preview and not _asks_to_order(said):
-                        fix = _how_to_order(turn.preview)
-                        said += fix
-                        yield {"type": "text", "delta": fix}
+                        typed_yes = wish.asks_only_to_order(said)
+                        if turn.preview:
+                            fix = " (To be clear: what is in your cart is not ordered yet.)" if claimed else ""
+                            if not typed_yes:
+                                fix += _how_to_order(turn.preview)
+                            if fix:
+                                said += fix
+                                yield {"type": "text", "delta": fix}
             if usage["model"] == "rules":
                 for event in turn.drain():
                     yield event
@@ -295,34 +314,15 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
         if raise_to or turn.preview["status"] != "blocked":
             chat["pending"] = {"status": turn.preview["status"], "total": turn.preview["cart"]["total"],
                                "confirmation_id": turn.preview["confirmation_id"], "raise_to": raise_to,
-                               "typed_yes": usage["model"] == "rules" or _asks_to_order(said)}
+                               "typed_yes": typed_yes}
     chat["messages"] = [*chat["messages"], {"role": "user", "content": text}, {"role": "assistant", "content": said}]
     await run_in_threadpool(save_chat, user, chat)
     yield {"type": "done", **usage, "tool_calls": turn.calls, "ms": round((time.monotonic() - started) * 1000)}
 
 
-def _claims_order(text: str) -> bool:
-    t = text.lower()
-    return any(p in t for p in ("order is placed", "order has been placed", "placed your order", "order is confirmed",
-                                "order confirmed", "order placed", "order ho gaya", "is on its way"))
-
-
-def _asks_to_order(said: str) -> bool:
-    """Is Genie's last question about the order itself? If it asked something else ("add a coffee
-    too?"), a typed "yes" answers that, and must not place the order."""
-    questions = re.findall(r"[^.!?\n]*\?", said)
-    if not questions:
-        return True
-    asked = questions[-1]
-    if re.search(r"\b(?:place|confirm|say yes|raise|approve|proceed|go over|go ahead)\b", asked, re.I):
-        return True
-    return wish.names_the_order(asked) and not re.search(
-        r"\b(?:add|another|cheaper|different|else|instead|also|too|aur|bhi)\b", asked, re.I)
-
-
 def _how_to_order(preview: dict) -> str:
     if preview["status"] == "blocked":
-        return ""
+        return " (To raise your limit for this order, tap the receipt.)" if over_limit(preview) else ""
     return f' (To order this as it is, Rs {preview["cart"]["total"]}, tap the receipt or say "place the order".)'
 
 

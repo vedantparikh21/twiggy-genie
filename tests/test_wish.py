@@ -4,7 +4,7 @@ import time
 import pytest
 
 from app.guard import read_allergens
-from app.wish import is_yes, language, read
+from app.wish import asks_only_to_order, claims_an_order, is_yes, language, orders_by_name, read
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -41,6 +41,26 @@ from app.wish import is_yes, language, read
     ("deliver within 40", {"max_eta_minutes": 40}), ("in 1.5 hours", {"max_eta_minutes": 90}),
     ("deliver in 1 hour 30 minutes", {"max_eta_minutes": 90}), ("not more than 30 min", {"max_eta_minutes": 30}),
     ("the last order took 50 minutes, want it in 30 min", {"max_eta_minutes": 30}), ("deliver after 30 minutes", {}),
+    # Second review: other ways to name an allergy.
+    ("mujhe peanut ki allergy hai, kuch meetha do", {"allergens": ["peanut"]}), ("मुझे मूंगफली की एलर्जी है", {"allergens": ["mungfali"]}),
+    ("मुझे नट्स से एलर्जी है", {"allergens": ["nuts"]}), ("avoid all nuts", {"allergens": ["nuts"]}),
+    ("dessert, no more peanuts please", {"allergens": ["peanuts"]}), ("please exclude all nuts", {"allergens": ["nuts"]}),
+    ("I must not eat nuts", {"allergens": ["nuts"]}), ("nuts make me sick", {"allergens": ["nuts"]}),
+    ("nothing with nuts in it please", {"allergens": ["nuts"]}), ("something that doesn't have dairy", {"allergens": ["dairy"]}),
+    ("I dont eat fish or prawns", {"allergens": ["prawns"]}), ("I am celiac", {"allergens": ["gluten"]}),
+    ("no sesame, north indian", {"allergens": ["sesame"]}), ("my kid has an allergy to eggs", {"allergens": ["eggs"]}),
+    ("any allergens in the paneer tikka?", {}),
+    # ...diets said together with "no chicken"
+    ("I am vegetarian, no chicken please, something spicy", {"diet": "veg"}), ("veg only please", {"diet": "veg"}),
+    ("I am Jain, don't give me egg or fish", {"diet": "jain", "allergens": ["egg"]}), ("no meat please", {"diet": "eggetarian"}),
+    ("I'm vegetarian but eat eggs", {"diet": "eggetarian"}), ("I'm vegetarian but get a chicken biryani for my husband", {}),
+    ("no chicken please", {}),
+    # ...numbers next to a limit, and times that are complaints
+    ("dosas for 4 under 1000", {"max_total": 1000}), ("masala dosa from Dosa Junction 7 under 200", {"max_total": 200}),
+    ("spicy food within 30 to 40 min", {"max_eta_minutes": 40}), ("300 ke andar 2 biryani", {"max_total": 300}),
+    ("₹300 max 2 rotis", {"max_total": 300}), ("300 max 30 min", {"max_total": 300, "max_eta_minutes": 30}),
+    ("why is it taking 45 minutes?", {}), ("45 minutes is too long", {}), ("I'll be home in 30 minutes, order then", {}),
+    ("late night snack in 30 min", {"max_eta_minutes": 30}), ("can I get a dosa in 30 minutes?", {"max_eta_minutes": 30}),
 ])
 def test_limits_are_read_from_plain_text(text, expected):
     assert read(text).clauses() == expected
@@ -54,19 +74,20 @@ def test_quantity(text, quantity):
 
 
 @pytest.mark.parametrize("text", ["yes", "Yes please!", "haan ji", "ok, place the order", "theek hai", "confirm", "yes sir", "go for it",
-                                  "yes pls", "confirm order", "हाँ", "जी हाँ"])
+                                  "yes pls", "confirm order", "हाँ", "जी हाँ", "जी", "yes I confirm", "order it now"])
 def test_a_plain_yes(text):
     assert is_yes(text)
 
 
 @pytest.mark.parametrize("text", ["yes but make it two", "yes?", "no", "not yes", "yes and add raita", "please", "",
-                                  "ok wait", "हाँ लेकिन दो"])
+                                  "ok wait", "हाँ लेकिन दो", "ha ha ha", "perfect"])
 def test_not_consent(text):
     assert not is_yes(text)
 
 
 @pytest.mark.parametrize("text", ["no peanuts" + " ," * 290 + " x", "egg, " * 119, "soy , , " * 74,
-                                  "confirm kar do " * 39 + "x", "allergic " * 60, "1," * 300])
+                                  "confirm kar do " * 39 + "x", "allergic " * 60, "1," * 300,
+                                  "no any " * 85, "don't eat meat and " * 30, "1 under " * 70, "nuts and " * 66])
 def test_no_message_can_hang_the_server(text):
     started = time.perf_counter()
     read(text), is_yes(text)
@@ -89,3 +110,27 @@ def test_allergen_words(words, tracked, untracked):
 def test_reply_language(text, expected):
     assert language(text) == expected
     assert language("300", earlier=text) == expected
+
+
+@pytest.mark.parametrize("said,about_the_order", [
+    ("Say yes to order.", True), ("Shall I go ahead with this order?", True), ("Here you go.", True),
+    ("Kya aap ise order karna chahenge?", True), ("Shall I raise your limit for this order?", True),
+    ("Shall I also add a filter coffee?", False), ("Shall I go ahead and swap it for a milder one?", False),
+    ("Shall I order a raita with that?", False), ("Let me know if you'd like a coffee too.", False),
+    ("क्या मैं कॉफी भी ऑर्डर करूँ?", False), ("Is that okay?", False),
+    ("Shall I place the order, or would you like to change anything?", False)])
+def test_what_a_yes_would_answer(said, about_the_order):
+    assert asks_only_to_order(said) == about_the_order
+
+
+def test_only_naming_the_order_overrides_another_question():
+    assert orders_by_name("yes, place the order") and orders_by_name("confirm my order")
+    assert not any(map(orders_by_name, ("yes", "go ahead", "yes, order it", "place the order?")))
+
+
+@pytest.mark.parametrize("said,claim", [
+    ("Your order has been confirmed", True), ("Aapka order place ho gaya hai", True), ("आपका ऑर्डर हो गया है", True),
+    ("I've placed the order for you, enjoy!", True), ("Once the order is placed I will tell you", False),
+    ("Your order is not placed yet", False), ("Say yes to place the order.", False)])
+def test_claims_of_a_placed_order(said, claim):
+    assert claims_an_order(said) == claim

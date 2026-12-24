@@ -5,74 +5,109 @@ import re
 
 from . import search
 from .catalog import catalog
+from .hindi import to_latin
 from .wish import Wish
 
 NOTE = "(Basic mode: my AI model is resting, so short, plain wishes work best.) "
 _CUISINES = {"chinese": "Chinese", "south indian": "South Indian", "north indian": "North Indian",
              "street food": "Street Food", "healthy": "Healthy", "light": "Healthy", "seafood": "Seafood",
-             "dessert": "Desserts", "sweet dish": "Desserts", "meetha": "Desserts"}
+             "dessert": "Desserts", "sweet": "Desserts", "meetha": "Desserts"}
+# "no peanuts, a dosa": what follows "no" is unwanted only up to the next pause or request.
+_AVOIDED = re.compile(r"\b(?:no|not|without|allergic to|avoid|bina)\b.*?(?=[,.;!?]|\b(?:but|get|give|want|please|under|order|add)\b|$)")
+_REMOVE = re.compile(r"\b(?:remove|cancel|delete|drop|hatao|hata do|nahi chahiye|(?:don'?t|do not) want)\b")
 
 
 def dish_words(text: str) -> str:
+    """The words of a message that appear in dish names."""
     known = {w for d in catalog().dishes.values() for w in search._words(d.name)} - {"veg", "special", "regular", "large", "combo"}
-    words = [w for w in re.findall(r"[a-z]+", text.lower()) if w.rstrip("s") in known]
+    words = [w for w in re.findall(r"[a-z]+", to_latin(text.lower())) if w.rstrip("s") in known]
     return " ".join(dict.fromkeys(words))
 
 
 async def reply(turn, user, text: str, wish: Wish) -> str:
-    t = text.lower()
+    t = to_latin(text.lower())
     if re.search(r"\b(?:track|status|where(?:'s| is))\b.*\border\b|\border kahan\b", t):
         ok, order = await turn.call("track_order")
         return NOTE + (f"Order {order['order_id']} is {order['status'].replace('_', ' ').lower()}." if ok
                        else "You have no orders yet.")
 
-    if re.search(r"\b(?:remove|cancel|delete|drop|hatao|hata do|nahi chahiye|(?:don'?t|do not) want)\b", t):
-        _, cart = await turn.call("view_cart")
+    _, cart = await turn.call("view_cart")
+    if re.search(r"\bcancel\b.*\border\b|\border cancel\b", t):
+        return NOTE + await _cancel(turn, cart)
+    if _REMOVE.search(t):
         words = search._words(dish_words(t))
         line = next((x for x in cart["lines"] if words and words <= search._words(x["name"])), None)
-        if line is None:
+        if line:
+            ok, data = await turn.add(dish_id=line["dish_id"], quantity=0, mode="set")
+            if ok and not turn.preview:
+                return NOTE + f"Removed {line['name']}. Your cart is empty now."
+            return NOTE + verdict(ok, data, f"Removed {line['name']}")
+        if not wish.clauses():  # "I don't want peanuts, get me a dosa" goes on below
             return NOTE + "I could not find that in your cart. You can also change it with the - button in the cart."
-        ok, data = await turn.add(dish_id=line["dish_id"], quantity=0, mode="set")
-        if ok and not turn.preview:
-            return NOTE + f"Removed {line['name']}. Your cart is empty now."
-        return NOTE + verdict(ok, data, f"Removed {line['name']}")
 
-    exact, similar, _ = search._named_restaurants(text, user.city)
-    without_avoided = re.sub(r"\b(?:no|without|allergic to|avoid)\b[^.;]*", " ", t)
-    words = dish_words(without_avoided)
-    cuisine = next((c for word, c in _CUISINES.items() if word in t), None)
-    signal = exact or similar or words or cuisine or wish.clauses() or wish.min_spice or wish.max_spice
+    exact, similar, _ = search._named_restaurants(t, user.city)
+    avoided = search._words(" ".join(wish.allergens))
+    words = " ".join(w for w in dish_words(_AVOIDED.sub(" ", t)).split() if w.rstrip("s") not in avoided)
+    cuisine = next((c for word, c in _CUISINES.items() if re.search(rf"\b{word}", t)), None)
+    if re.match(r"\s*(?:is|are|does|do you|was|why|how)\b", t):
+        return NOTE + "I can't answer questions in this mode, but every dish shows its price, spice and time. What shall I find for you?"
 
     if wish.quantity and not (exact or words or cuisine):
-        _, cart = await turn.call("view_cart")
         if not cart["lines"]:
             return NOTE + "Your cart is empty. What would you like, and how many?"
-        ok, data = await turn.add(dish_id=cart["lines"][-1]["dish_id"], quantity=wish.quantity, mode="set")
-        return NOTE + verdict(ok, data, f"Changed it to {wish.quantity}")
-    if not signal:
+        more = re.search(r"\b(?:more|another|extra|aur)\b", t)
+        ok, data = await turn.add(dish_id=cart["lines"][-1]["dish_id"], quantity=wish.quantity, mode="add" if more else "set")
+        return NOTE + verdict(ok, data, f"Added {wish.quantity} more" if more else f"Changed it to {wish.quantity}")
+    if not (exact or similar or words or cuisine or wish.clauses() or wish.min_spice or wish.max_spice):
         return NOTE + "Happy to help! What are you in the mood for: a dish, a cuisine or a price?"
 
     quantity = wish.quantity or 1
-    filters = {"query": text if exact or similar else words or None, "cuisine": cuisine if not words else None,
+    place = " ".join(re.findall(r"[a-z]+ [a-z]+ \d+", exact[0].name.lower())) if len(exact) == 1 else ""
+    filters = {"query": t if similar and not exact else f"{words} {place}".strip() or None, "cuisine": cuisine if not words else None,
                "max_price": wish.max_total // quantity if wish.max_total else None,
                "max_eta_minutes": wish.max_eta_minutes, "min_spice": wish.min_spice, "max_spice": wish.max_spice}
-    ok, found = await turn.call("search_restaurants", **{k: v for k, v in filters.items() if v is not None})
-    if not ok:
-        return NOTE + "That search did not work. Could you put it another way?"
+    filters = {k: v for k, v in filters.items() if v is not None}
+    found = {"results": []}
+    if cart["lines"] and words and not (exact or similar):  # one cart, one restaurant: look there first
+        ok, found = await turn.call("search_restaurants", **{**filters, "query": f"{words} {cart['restaurant_name'].lower()}"})
+        found = found if ok else {"results": []}
+    if not found["results"]:
+        ok, found = await turn.call("search_restaurants", **filters)
+        if not ok:
+            return NOTE + "That search did not work. Could you put it another way?"
     if similar and not exact:
         return NOTE + found["notes"][-1].replace("would the user like", "would you like")
     if not found["results"]:
         nearest = f" Closest I can do: {found['nearest'][0]['change']}, e.g. {found['nearest'][0]['example']}." if found["nearest"] else ""
-        return NOTE + "I found nothing that fits. " + " ".join(found["notes"]) + nearest
+        notes = " ".join(n for n in found["notes"] if n.startswith(("All ", "No open", "No menu")) or " has no match " in n)
+        return NOTE + f"I found nothing that fits. {notes}{nearest}"
     hit = found["results"][0]
     dish = hit["dishes"][0]
+    if cart["lines"] and cart["restaurant_id"] != hit["restaurant_id"]:
+        return NOTE + (f"{dish['name']} is at {hit['name']}, but your cart is from {cart['restaurant_name']}, and one order comes from "
+                       "one restaurant. Order this cart first, or tap New wish to start again.")
     ok, data = await turn.add(dish_id=dish["dish_id"], quantity=min(quantity, 20))
     return NOTE + verdict(ok, data, f"I picked {dish['name']} from {hit['name']}")
 
 
+async def _cancel(turn, cart) -> str:
+    if cart["lines"]:
+        return "Nothing in your cart is ordered yet. Use the - button to remove a dish, or New wish to empty the cart."
+    ok, order = await turn.call("track_order")
+    if not ok:
+        return "You have no orders to cancel."
+    ok, answer = await turn.call("cancel_order", order_id=order["order_id"])
+    return f"Order {order['order_id']} is cancelled." if ok else f"I could not cancel it: {_plain(answer)}"
+
+
+def _plain(refusal) -> str:
+    """"Error executing tool x: CODE: Message. Hint." -> "Message." The hint is for assistants, not people."""
+    return re.split(r"(?<=\.)\s", str(refusal).split(": ", 2)[-1])[0]
+
+
 def verdict(ok: bool, data, done: str) -> str:
     if not ok:
-        return "I could not do that: " + str(data).split(": ", 2)[-1]
+        return "I could not do that: " + _plain(data)
     if data["status"] == "ready":
         return f"{done}. Please check the receipt and say yes to order."
     problems = "; ".join(c["detail"] for c in data["checks"] if not c["passed"] and c["severity"] != "warning")

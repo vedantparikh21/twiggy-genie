@@ -7,6 +7,7 @@ When every free model is out of quota, this is also what basic mode runs on.
 When a phrase is ambiguous, an allergy is pinned (a wrong one is a nuisance, a missed one is
 dangerous) and a price or time is not (the user would be stuck with a limit they never set).
 """
+import functools
 import re
 from dataclasses import dataclass, field
 
@@ -19,11 +20,13 @@ from .hindi import has_devanagari, to_latin
 _CURRENCY = r"(?:rs\.?|inr|₹|rupees?|rupaye|bucks)"
 _NUM = r"(\d{1,3}(?:,\d{2})*,\d{3}(?!\d)|\d++(?:\.\d++)?+)(?:\s*(k|thousand|hazaa?r)\b)?+"
 _NOT_MONEY = (r"(?!\s*-?\s*(?:min|hour|hr|ghant|km|star|people|person|log\b|plate|k?cal|roti|piece|item|dish|spice|gram|ml\b"
-              r"|am\b|pm\b|o'?clock))")
+              r"|am\b|pm\b|o'?clock)|\s*(?:-|to)\s*\d{1,3}\s*-?\s*(?:min|hour|hr|ghant))")  # nor "30 to 40 min"
+_A_PRICE_FOLLOWS = rf"\s*{_CURRENCY}?\s*\d[\d,]*+(?:\.\d++)?+(?:\s*k\b)?{_NOT_MONEY}"
 _MONEY = re.compile(
     rf"(?:\b(?:under|below|within|less than|cheaper than|up\s?to|max(?:imum)?|(?:not|no) more than|at most|"
     rf"budget(?:\s+is|\s+of)?|limit(?:\s+is|\s+to|\s+of)?|raise\b[^.,;]{{0,30}}?\bto)|<=?)\s*({_CURRENCY}?)\s*{_NUM}{_NOT_MONEY}"
-    rf"|({_CURRENCY}?)\s*\b{_NUM}\s*({_CURRENCY}?)\s*(?:ke\s+|se\s+)?(?:andar|under|neeche|niche|kam|tak|max|or less)\b")
+    rf"|({_CURRENCY}?)\s*\b{_NUM}\s*({_CURRENCY}?)\s*(?:ke\s+|se\s+)?(?:(?:andar|neeche|niche|kam|tak|or less)\b"
+    rf"|(?:under|max)\b(?!{_A_PRICE_FOLLOWS}))")  # "for 4 under 1000": the 4 is not the price
 _NOT_A_PRICE = re.compile(r"(?:\bnot|\bspice|\brat(?:ing|ed)|\bstars?|\blevel)(?:\s+(?:is|of|level))?\s*$")
 _ARRIVING = re.compile(r"\b(?:deliver\w*|arriv\w*|reach\w*|here|ready|come|comes|home)(?:\s+it)?\s*$")
 
@@ -31,7 +34,9 @@ _TIME_WORDS = [(r"\b(?:one|an|1) (?:and a half hours?|hour and a half)\b|\bdedh 
                (r"\bhalf an hour\b|\ba(?:a)?dh[ae] ghant[ae]\b", "30 min"), (r"\b(?:an|one|ek) (hour|ghant[ae])\b", r"1 \1")]
 _TIME = re.compile(r"\b(\d{1,3}(?:\.\d{1,2})?)\s*-?\s*(?:hours?|hrs?|ghant[ae])\b(?:\s*(?:and|aur)?\s*(\d{1,2})\s*min)?"
                    r"|\b(\d{1,3})\s*-?\s*min(?:ute|at)?s?\b")
-_PAST = re.compile(r"\b(?:ago|pehle|took|taken|waited|waiting|last (?:time|order)|yesterday)\b")
+_NOT_A_LIMIT = re.compile(r"\b(?:ago|pehle|took|taken|taking|waited|waiting|last (?:time|order)|yesterday|why|too long|already"
+                          r"|(?:it'?s|has|have) been|be home|running late)\b")
+_CHANGES = re.compile(r"\b(?:raise|increase|extend|change|make it|up ?to|within|under|max|in|fine|ok|okay|then|allow|can wait|instead|tak|andar)\b")
 _AT_LEAST = re.compile(r"(?:\bafter|\bat ?least|\bover|\babove|(?<!not )(?<!no )\bmore than)\s*$")
 
 
@@ -56,7 +61,7 @@ def _minutes(t: str) -> int | None:
     for pattern, digits in _TIME_WORDS:
         t = re.sub(pattern, digits, t)
     for clause in re.split(r"[,;!?]|\.(?!\d)|\bbut\b", t):
-        if _PAST.search(clause):
+        if _NOT_A_LIMIT.search(clause):
             continue
         for m in _TIME.finditer(clause):
             if not _AT_LEAST.search(clause[:m.start()]):
@@ -74,15 +79,20 @@ def _any(words) -> str:
 # After "no" or "without", only words that name an allergen: "no paneer" is a taste, "no peanuts" may not be.
 _PLAIN = _any([a.replace("_", " ") for a in ALLERGENS] + [
     "groundnut", "moongphali", "mungfali", "nut", "treenut", "cashew", "kaju", "almond", "badam", "walnut", "pista", "milk",
-    "doodh", "lactose", "anda", "ande", "soya", "wheat", "maida", "shell fish", "seafood", "prawn", "shrimp", "crab", "jhinga"])
+    "doodh", "lactose", "anda", "ande", "soya", "wheat", "sesame", "til", "maida", "shell fish", "seafood", "prawn", "shrimp", "crab", "jhinga"])
 # After the word "allergy", anything that contains one counts.
 _FULL = _any([a.replace("_", " ") for a in ALLERGENS] + list(_SYNONYMS))
 _SEP = r"(?:\s*(?:,|&|/|\+|\b(?:or|and|aur|ya|no|nor)\b))++\s*"
+_NEVER = (r"\b(?:no|without|avoid(?:ing)?|minus|bina|exclud(?:e|ing)|skip|leave out|nothing with|free (?:of|from)|(?:stay|keep) away from"
+          r"|(?:can'?t|cannot|can not|don'?t|dont|do not|does ?n'?t|does not|never|should ?n'?t|should not|must ?n'?t|must not"
+          r"|not able to|unable to|not) (?:eat|have|take|want|put|add|use|give me|include|contain|containing|tolerate|like|send))\s+")
+_FILL = r"(?:(?:any|all|more|the|added|extra|of|kinds?|traces|eating|having|taking|using|even)\s+){0,4}+"
+_LISTED = rf"({_PLAIN}(?:{_SEP}{_PLAIN})*+)"
 _AVOID = [re.compile(p) for p in (
-    rf"\b(?:no|without|avoid|minus|bina|exclude|(?:can'?t|cannot|don'?t|dont|do not|never) (?:eat|have|take|want|put|add|use))"
-    rf"\s+(?:any\s+)?({_PLAIN}(?:{_SEP}{_PLAIN})*+)",
-    rf"\b({_PLAIN}(?:{_SEP}{_PLAIN})*+)[\s-]*(?:free|nahi|nahin|mat|ke bina)\b",
-    rf"\b({_FULL}(?:{_SEP}{_FULL})*+)[\s-]*(?:se\s+)?(?:al+erg(?:y|ies|ic)|intoleran(?:t|ce))\b")]
+    rf"{_NEVER}{_FILL}(?:(?:fish|meat|chicken|mutton|onions?|garlic|mushrooms?|paneer)\s+(?:or|and|nor)\s+){{0,2}}+{_LISTED}",
+    rf"\b{_LISTED}[\s-]*(?:free|nahi|nahin|mat|ke bina)\b",
+    rf"\b{_LISTED}\s+(?:makes?|gives?)\s+(?:me|my|us|him|her|them)\b",
+    rf"\b({_FULL}(?:{_SEP}{_FULL})*+)[\s-]*(?:(?:se|ki|ka|ke)\s+)?(?:al+erg(?:y|ies|ic)|intoleran(?:t|ce))\b")]
 _DENIED = re.compile(  # "no allergies", "not allergic to nuts"
     rf"\b(?:no longer|not|no|never|don'?t have|do not have)\s+(?:any |an? )?(?:(?:food|known|{_FULL}) ){{0,2}}al+erg\w*"
     rf"(?:\s+to\s+(?:any\s+)?{_FULL}(?:{_SEP}{_FULL})*+)?")
@@ -94,6 +104,7 @@ _NOT_ALLERGENS = set("""my an any no the have food severe your with and or a i i
     every mujhe mera meri mere usko koi bad serious what which has had mention mentioned se to anything something everything many few other""".split())
 
 
+@functools.cache
 def _dish_words() -> set[str]:
     words = {w for d in catalog().dishes.values() for w in re.findall(r"[a-z]+", d.name.lower())}
     return words | {"roll", "shake", "sandwich", "pizza", "burger", "pasta", "noodles", "cake"}
@@ -113,9 +124,10 @@ def _allergies(t: str) -> set[str]:
     for pattern in _AVOID:
         for m in pattern.finditer(t):
             found.update(re.split(_SEP, m[1]))
-    if re.search(r"\beggless\b", t):
-        found.add("egg")
-    for m in re.finditer(r"\b([a-z]{3,})\s+(?:se\s+)?allerg(?:y|ic)\b", t):  # "sesame allergy"
+    for word, allergen in (("eggless", "egg"), ("celiac", "gluten"), ("coeliac", "gluten")):
+        if re.search(rf"\b{word}\b", t):
+            found.add(allergen)
+    for m in re.finditer(r"\b([a-z]{3,})\s+(?:(?:se|ki|ka|ke)\s+)?allerg(?:y|ic)\b", t):  # "sesame allergy"
         if m[1] not in _NOT_ALLERGENS and not lookup_allergen(m[1]) and (m[1] in _ODD_ALLERGENS or m[1] not in _dish_words()):
             if re.match(r"\s*(?:$|[.,;!?]|please|hai|hoon|and|aur|so)", t[m.end():]) and "allergy" in m[0]:
                 found.add(m[1])
@@ -129,12 +141,16 @@ def _allergies(t: str) -> set[str]:
                 found.add(words[0])
             else:
                 break  # the list has ended: "allergic to peanuts, chicken biryani please"
+    if not found and "?" not in t and re.search(r"\bal+erg(?:y|ic|ies)\b", t):
+        # An allergy was mentioned but the sentence was not understood: block every allergen it names.
+        found.update(re.findall(_FULL, t))
     return found - {"i", "it", "that", "this", "my", "anything", "nothing", "none", "no", ""}
 
 
 # ---------------------------------------------------------------- everything else
 
-_MEAT = r"\b(?:chicken|mutton|fish|prawn|crab|rogan|non[\s-]?veg|egg|anda|murg)"
+_MEAT = r"\b(?:chicken|mutton|fish|prawn|crab|rogan|meat|seafood|non[\s-]?veg|egg|anda|murg)"
+_NO_MEAT = re.compile(rf"(?:{_NEVER}|\bnot\s+|\bnever\s+){_FILL}{_MEAT}\w*(?:{_SEP}{_FILL}{_MEAT}\w*)*+")
 _NOT = r"(?<!not )(?<!not a )(?<!no )(?<!non )(?<!non-)(?<!isn't )(?<!aren't )(?<!without )(?<!remove )(?<!nor )"
 _NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "ek": 1, "do": 2, "teen": 3, "char": 4}
 _QTY = r"\d{1,2}|" + "|".join(w for w in _NUMBER_WORDS if w != "do") + r"|do(?!\s+(?:you|u|i|we|they|not|it)\b)"
@@ -168,13 +184,19 @@ def read(text: str) -> Wish:
     allergens = _allergies(t)
 
     liked = t
-    for pattern in _AVOID:  # "vegetarian, no eggs" does not ask for eggs
+    for pattern in (_NO_MEAT, *_AVOID):  # "vegetarian, no eggs, no chicken" does not ask for either
         liked = pattern.sub(" ", liked)
-    if not re.search(_MEAT, liked):  # "one vegetarian thali and a chicken biryani" must not ban the chicken
+    vegetarian = re.search(rf"{_NOT}\b(?:vegetarian|pure veg|only veg|sirf veg|veg only|veg food only|shakahari|vegan|(?:i am|i'm|im) (?:a )?veg)\b", t)
+    eats_eggs = re.search(r"\b(?:eats?|have|take) eggs?\b|\beggs? (?:is |are )?(?:ok|okay|fine|allowed)\b", liked)
+    if eats_eggs and vegetarian or re.search(rf"{_NOT}\beggetarian\b", t):
+        wish.diet = "eggetarian"
+    elif not re.search(_MEAT, liked):  # "one vegetarian thali and a chicken biryani" must not ban the chicken
         if re.search(rf"{_NOT}\bjain\b", t):
             wish.diet = "jain"
-        elif re.search(rf"{_NOT}\b(?:vegetarian|pure veg|shakahari|vegan|(?:i am|i'm|im) (?:a )?veg)\b", t):
+        elif vegetarian:
             wish.diet = "veg"
+        elif re.search(rf"{_NEVER}{_FILL}(?:meat|non[\s-]?veg)", t):
+            wish.diet = "eggetarian"  # the mildest diet without meat; the assistant can still choose stricter food
         if re.search(rf"{_NOT}\bvegan\b", t):
             allergens |= {"dairy", "egg"}
     wish.allergens = sorted(allergens)
@@ -194,22 +216,51 @@ def read(text: str) -> Wish:
 _YES = _any("""yes yep yeah yup yess y sure ok okay confirm confirmed approve approved proceed haan han ha ji kardo""".split() + [
     "go ahead", "go for it", "do it", "place it", "place the order", "place order", "place my order", "order it", "order kar do",
     "order karo", "theek hai", "thik hai", "kar do", "confirm it", "confirm karo", "confirm kar do", "confirm order",
-    "confirm the order", "book it"])
-_POLITE = _any(["please", "pls", "plz", "thanks", "thank you", "bhai", "sir", "ji"])
+    "confirm the order", "confirm my order", "i confirm", "order it now", "book it"])
+_POLITE = _any(["please", "pls", "plz", "thanks", "thank you", "bhai", "sir"])
 
 
 def is_yes(text: str) -> bool:
     """A plain yes and nothing else. "Yes but make it two" is a change, not consent."""
-    if "?" in text:
-        return False
     t = re.sub(r"[^\w\s]", " ", _clean(text))
+    if "?" in text or re.search(r"\bha\s+ha\b", t):  # laughing is not agreeing
+        return False
     return re.fullmatch(rf"\s*+(?:(?:{_YES}|{_POLITE})\s*+)++", t) is not None \
         and re.fullmatch(rf"\s*+(?:{_POLITE}\s*+)++", t) is None
 
 
-def names_the_order(text: str) -> bool:
-    """Does this sentence speak about placing the order (or raising its limit)?"""
-    return re.search(r"\b(?:order|place|confirm|book|raise|approve|go ahead)", _clean(text)) is not None
+def orders_by_name(text: str) -> bool:
+    """"Place the order" is consent whatever Genie asked last. A bare "yes" or "go ahead" is not."""
+    return is_yes(text) and re.search(r"\b(?:place|confirm) (?:the |my )?order\b", _clean(text)) is not None
+
+
+# Consent is default-deny: every question or offer Genie made must be about placing the order and nothing else.
+_ASKS = re.compile(r"\?|\b(?:let me know|if you|you can also|i can also|would you|do you want|want me|shall i|should i|tell me|or else)\b")
+_ABOUT_ORDER = re.compile(r"\b(?:say yes|place|confirm|approve|proceed|raise|order)\b")
+_ABOUT_MORE = re.compile(r"\b(?:add|swap|change|replace|switch|remove|reduce|another|different|cheaper|else|instead|also|too|as well|bhi|aur|more"
+                         r"|look(?:ing)? for|search|find|try|milder|spicier|order (?:a|an|some|one|two)|with that|along with)\b")
+
+
+def asks_only_to_order(said: str) -> bool:
+    asking = [s for s in re.findall(r"[^.!?\n]+[.!?]*", _clean(said)) if _ASKS.search(s)]
+    return all(_ABOUT_ORDER.search(s) and not _ABOUT_MORE.search(s) for s in asking)
+
+
+def invites_an_order(said: str) -> bool:
+    return re.search(r"\bsay yes\b|\b(?:shall|should) i (?:place|confirm)\b|\bto (?:place|confirm) (?:the|your|this) order\b", _clean(said)) is not None
+
+
+def claims_an_order(said: str) -> bool:
+    """Genie says that an order was placed. Past forms only: "once it is placed" is not a claim."""
+    done = re.compile(r"\bplaced (?:the|your|an|this) order\b|\border\b[^.!?]{0,40}\b(?:is|has been|was|got)\b(?: now| been)? (?:placed|confirmed)\b"
+                      r"|\border (?:placed|confirmed)\b|\border (?:place |confirm )?ho gay[ai]\b|\bon (?:its|the) way\b")
+    return any(done.search(s) and not re.search(r"\b(?:not|n't|once|after|until|when|will|before|if|nahi)\b", s)
+               for s in re.split(r"[.!?\n]", _clean(said)))
+
+
+def changes_a_limit(text: str) -> bool:
+    """"45 minutes is fine" may raise a time limit said earlier. "Why 45 minutes?" may not."""
+    return _CHANGES.search(_clean(text)) is not None
 
 
 _HINGLISH = re.compile(r"\b(?:kuch|hai|hain|nahi|nahin|mujhe|chahiye|karo|kardo|kar do|andar|aur|bhai|wala|wali|teekha|kya|koi|haan|"
