@@ -3,17 +3,13 @@ import re
 
 from . import geo, schemas
 from .catalog import catalog
-from .guard import Rules, blocked_reasons
+from .contract import describe, remember
+from .guard import blocked_reasons
 
-_FILLER = {"a", "an", "the", "some", "food", "dish", "with", "and", "for"}
-
-
-def profile_rules(user) -> Rules:
-    return Rules(user.diet, frozenset(user.allergens))
-
-
-def applied(rules: Rules) -> schemas.AppliedRules:
-    return schemas.AppliedRules(diet=rules.diet, excluded_allergens=sorted(rules.allergens))
+# Words that describe a craving, not a dish name. Assistants often put them in `query`.
+_FILLER = set("""a an the some any food foods dish dishes meal lunch dinner breakfast snack something anything
+    with and for from of in at order get want please me i my restaurant place light nice good best tasty
+    whatever they recommend spicy hot mild sweet jain vegetarian""".split())
 
 
 def dish_out(dish, restaurant, user) -> schemas.DishOut:
@@ -28,18 +24,64 @@ def _words(text: str) -> set[str]:
     return {w.rstrip("s") for w in re.findall(r"[a-z]+", text.lower()) if w not in _FILLER}
 
 
-def _matches(query: str | None, dish, restaurant) -> bool:
-    return not query or _words(query) <= _words(f"{dish.name} {restaurant.cuisine}")
+def _matches(words: set[str], dish, restaurant) -> bool:
+    return words <= _words(f"{dish.name} {restaurant.cuisine}")
+
+
+def _named_restaurants(query: str, city: str):
+    """Is the query naming a restaurant? Returns (exact matches, similar names, leftover words).
+
+    Names look like "Dosa Junction 7". The number matters: "Spice House 7" must not
+    quietly become "Spice House 64"."""
+    tokens = re.findall(r"[a-z]+|\d+", query.lower())
+    numbers = {t for t in tokens if t.isdigit()}
+    exact, similar, used = [], [], set()
+    for r in catalog().restaurants.values():
+        *base, number = r.name.lower().split()
+        if not set(base) <= set(tokens):
+            continue
+        used |= set(base)
+        if r.city == city and (number in numbers or not numbers):
+            exact.append(r)
+        else:
+            similar.append(r)
+    left = " ".join(t for t in tokens if t not in used and not t.isdigit())
+    return exact, similar, left
 
 
 def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
            max_eta_minutes=None, min_spice=None, max_spice=None, veg_only=False,
            exclude_allergens=(), sort_by="rating", limit=5) -> schemas.SearchOut:
-    rules = profile_rules(user).tighten("veg" if veg_only else None, exclude_allergens)
+    rules, said = remember(user, allergens=exclude_allergens)
+    contract = describe(rules, said)
+    rules = rules.tighten("veg" if veg_only else None)  # for this search only
+    # Limits already in the contract apply even if the assistant forgot to pass them.
+    max_price = min((x for x in (max_price, said.get("max_total")) if x is not None), default=None)
+    max_eta_minutes = min((x for x in (max_eta_minutes, said.get("max_eta_minutes")) if x is not None), default=None)
+
     cat = catalog()
     in_city = [r for r in cat.restaurants.values() if r.city == user.city]
     open_places = [r for r in in_city if geo.open_now(r, user)]
     notes: list[str] = []
+    if rules.untracked:
+        notes.append(f"The menu data does not track {', '.join(sorted(rules.untracked))}. "
+                     "Tell the user you cannot verify that allergy.")
+
+    if query:
+        exact, similar, left = _named_restaurants(query, user.city)
+        if exact:
+            query, cuisine = left, None
+            if closed := [r.name for r in exact if not geo.open_now(r, user)]:
+                notes.append(f"{', '.join(closed)} is closed right now.")
+            open_places = [r for r in exact if geo.open_now(r, user)]
+        elif similar:
+            names = ", ".join(f"{r.name} ({r.city})" for r in similar[:4])
+            notes.append(f"There is no restaurant called '{query}' in {user.city}. Similar names: {names}. "
+                         "Ask the user which place or dish they want; do not pick one for them.")
+            return schemas.SearchOut(results=[], applied_rules=contract, notes=notes, nearest=[])
+        if min_spice is None and max_spice is None and re.search(r"\bspicy\b", query):
+            min_spice = 3
+    words = _words(query or "")
 
     if cuisine and not any(r.cuisine.lower() == cuisine.lower() for r in open_places):
         available = ", ".join(sorted({r.cuisine for r in open_places}))
@@ -56,7 +98,7 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
             for d in cat.menus[r.id]:
                 if blocked_reasons(d, rules):
                     continue
-                if skip != "query" and not _matches(query, d, r):
+                if skip != "query" and not _matches(words, d, r):
                     continue
                 if max_price is not None and skip != "max_price" and d.price > max_price:
                     continue
@@ -91,16 +133,16 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
 
     nearest: list[schemas.Relaxation] = []
     if not hits:
-        if query:
-            named = [d for r in open_places for d in cat.menus[r.id] if _matches(query, d, r)]
+        if words and open_places:
+            named = [d for r in open_places for d in cat.menus[r.id] if _matches(words, d, r)]
             unsafe = [d for d in named if blocked_reasons(d, rules)]
             if named and len(unsafe) == len(named):
                 why = sorted({reason for d in unsafe for reason in blocked_reasons(d, rules)})
                 notes.append(f"All {len(named)} dishes matching '{query}' are unsafe for you: {'; '.join(why)}.")
             elif not named:
                 notes.append(f"No open restaurant in {user.city} serves '{query}' right now.")
-        nearest = _nearest(pool, query, cuisine, max_price, max_eta_minutes, min_spice, max_spice)
-    return schemas.SearchOut(results=hits, applied_rules=applied(rules), notes=notes, nearest=nearest)
+        nearest = _nearest(pool, words or None, cuisine, max_price, max_eta_minutes, min_spice, max_spice)
+    return schemas.SearchOut(results=hits, applied_rules=contract, notes=notes, nearest=nearest)
 
 
 def _nearest(pool, query, cuisine, max_price, max_eta, min_spice, max_spice):
@@ -132,7 +174,7 @@ def menu(user, restaurant_id: str) -> schemas.MenuOut | None:
     r = cat.restaurants.get(restaurant_id)
     if r is None:
         return None
-    rules = profile_rules(user)
+    rules, said = remember(user)
     dishes, blocked = [], []
     for d in cat.menus[r.id]:
         if reasons := blocked_reasons(d, rules):
@@ -142,5 +184,5 @@ def menu(user, restaurant_id: str) -> schemas.MenuOut | None:
     return schemas.MenuOut(
         restaurant_id=r.id, name=r.name, cuisine=r.cuisine,
         open_now=geo.open_now(r, user) and r.city == user.city,
-        applied_rules=applied(rules), dishes=dishes, blocked=blocked,
+        applied_rules=describe(rules, said), dishes=dishes, blocked=blocked,
     )

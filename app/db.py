@@ -62,6 +62,7 @@ class User(Base):
     name: Mapped[str] = mapped_column(default="")
     diet: Mapped[str]
     allergens: Mapped[list] = mapped_column(JSON)
+    untracked_allergens: Mapped[list] = mapped_column(JSON, default=list)  # e.g. sesame
     budget: Mapped[int]
     city: Mapped[str]
     address: Mapped[str] = mapped_column(default="")
@@ -85,7 +86,7 @@ class Cart(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     restaurant_id: Mapped[str | None]
     items: Mapped[dict] = mapped_column(JSON, default=dict)  # {dish_id: quantity}
-    rules: Mapped[dict] = mapped_column(JSON, default=dict)  # what this order's "wish" added
+    rules: Mapped[dict] = mapped_column(JSON, default=dict)  # the wish contract, see contract.py
     approval_hash: Mapped[str | None]                        # cart we asked approval for
 
 

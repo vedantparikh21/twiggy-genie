@@ -2,7 +2,7 @@
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -29,10 +29,21 @@ def limit(per_minute: int):
     return Depends(check)
 
 
-def current_user(authorization: str | None = Header(None), session: str | None = Cookie(None)) -> User:
-    user = auth.user_from_header(authorization) or auth.user_for_token(session)
+def current_token(authorization: str | None = Header(None), session: str | None = Cookie(None)) -> str | None:
+    return auth.bearer(authorization) or session
+
+
+def current_user(token: str | None = Depends(current_token)) -> User:
+    user = auth.user_for_token(token)
     if user is None:
         raise HTTPException(401, "Log in first.")
+    return user
+
+
+def logged_in_user(token: str | None = Depends(current_token), user: User = Depends(current_user)) -> User:
+    """For changes an outside assistant must never make: address, allergies, new tokens."""
+    if auth.user_for_token(token, kind="session") is None:
+        raise HTTPException(403, "An assistant's token cannot do this. Log in on the website.")
     return user
 
 
@@ -50,11 +61,13 @@ class CartItem(BaseModel):
     quantity: int = 1
     mode: str = "add"
     replace_cart: bool = False
+    exclude_allergens: list[str] = []
 
 
 class PreviewIn(BaseModel):
     max_total: int | None = None
     max_eta_minutes: int | None = None
+    exclude_allergens: list[str] = []
     approved_total: int | None = None
 
 
@@ -70,8 +83,8 @@ def _start_session(response: Response, user: User) -> dict:
 
 
 def _profile(user: User) -> dict:
-    return {k: getattr(user, k) for k in
-            ("email", "name", "diet", "allergens", "budget", "city", "address", "lat", "lng")}
+    return {k: getattr(user, k) for k in ("email", "name", "diet", "allergens", "untracked_allergens",
+                                          "budget", "city", "address", "lat", "lng", "is_eval")}
 
 
 @router.get("/health")
@@ -98,6 +111,12 @@ def login(body: Credentials, response: Response):
     return _start_session(response, user)
 
 
+@router.post("/guest", status_code=201, dependencies=[limit(20)])
+def guest(body: accounts.Profile, response: Response):
+    """Try Genie without signing up. Like test users, guests see a fixed 8 PM clock."""
+    return _start_session(response, accounts.create_user(body, is_eval=True))
+
+
 @router.post("/logout")
 def logout(response: Response, session: str | None = Cookie(None)):
     if session:
@@ -112,12 +131,12 @@ def get_profile(user: User = Depends(current_user)):
 
 
 @router.put("/profile")
-def put_profile(body: accounts.Profile, user: User = Depends(current_user)):
+def put_profile(body: accounts.Profile, user: User = Depends(logged_in_user)):
     return _profile(accounts.update_profile(user.id, body))
 
 
 @router.post("/mcp-token", dependencies=[limit(10)])
-def mcp_token(user: User = Depends(current_user)):
+def mcp_token(user: User = Depends(logged_in_user)):
     """A token for connecting an outside assistant to this account."""
     return {"token": auth.issue_token(user.id, "mcp")}
 
@@ -132,10 +151,12 @@ def eval_token(body: accounts.Profile):
 @router.get("/restaurants", response_model=schemas.SearchOut)
 def restaurants(user: User = Depends(current_user), query: str | None = None, cuisine: str | None = None,
                 veg_only: bool = False, max_price: int | None = None, min_rating: float | None = None,
-                max_eta_minutes: int | None = None, min_spice: int | None = None, limit: int = 5):
+                max_eta_minutes: int | None = None, min_spice: int | None = None, max_spice: int | None = None,
+                exclude_allergens: list[str] = Query([]), sort_by: str = "rating", limit: int = 5):
     return search.search(user, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
                          min_rating=min_rating, max_eta_minutes=max_eta_minutes,
-                         min_spice=min_spice, limit=limit)
+                         min_spice=min_spice, max_spice=max_spice, exclude_allergens=exclude_allergens,
+                         sort_by=sort_by, limit=limit)
 
 
 @router.get("/restaurants/{restaurant_id}/menu", response_model=schemas.MenuOut)

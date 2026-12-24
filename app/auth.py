@@ -39,16 +39,21 @@ def revoke_token(token: str) -> None:
             s.delete(row)
 
 
-def user_for_token(token: str | None) -> User | None:
+def user_for_token(token: str | None, kind: str | None = None) -> User | None:
+    """`kind="session"` accepts only a person's own login, not an assistant's token."""
     if not token:
         return None
     with Session() as s:
         row = s.get(Token, _digest(token))
-        if row is None or row.expires_at < now():
+        if row is None or row.expires_at < now() or (kind and row.kind != kind):
             return None
         return s.get(User, row.user_id)
 
 
-def user_from_header(authorization: str | None) -> User | None:
+def bearer(authorization: str | None) -> str | None:
     scheme, _, token = (authorization or "").partition(" ")
-    return user_for_token(token.strip()) if scheme.lower() == "bearer" else None
+    return token.strip() if scheme.lower() == "bearer" else None
+
+
+def user_from_header(authorization: str | None) -> User | None:
+    return user_for_token(bearer(authorization))

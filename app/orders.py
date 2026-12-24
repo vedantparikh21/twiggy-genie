@@ -9,9 +9,9 @@ from sqlalchemy import select, update
 
 from . import config, geo, schemas
 from .catalog import catalog
+from .contract import describe, load_cart, pin, remember, rules_for, void_confirmations
 from .db import Cart, Confirmation, Order, Session, now
-from .guard import Rules, allergen_violations, blocked_reasons, diet_violation, stricter_diet
-from .search import applied, profile_rules
+from .guard import allergen_violations, blocked_reasons, diet_violation
 
 
 class Refusal(Exception):
@@ -23,31 +23,6 @@ class Refusal(Exception):
 
     def __str__(self) -> str:
         return f"{self.code}: {self.message} {self.hint}".strip()
-
-
-def _cart(s, user) -> Cart:
-    cart = s.get(Cart, user.id)
-    if cart is None:
-        cart = Cart(user_id=user.id, items={}, rules={})
-        s.add(cart)
-    return cart
-
-
-def _rules(user, cart: Cart) -> Rules:
-    return profile_rules(user).tighten(cart.rules.get("diet"), cart.rules.get("allergens", []))
-
-
-def _remember(user, cart: Cart, diet=None, exclude_allergens=(), max_total=None, max_eta_minutes=None):
-    """Keep what the user asked for. Safety rules only get stricter until the order is placed."""
-    rules = _rules(user, cart).tighten(diet, exclude_allergens)
-    remembered = dict(cart.rules)
-    remembered["diet"] = stricter_diet(rules.diet, remembered.get("diet"))
-    remembered["allergens"] = sorted(rules.allergens)
-    if max_total is not None:
-        remembered["max_total"] = max_total
-    if max_eta_minutes is not None:
-        remembered["max_eta_minutes"] = max_eta_minutes
-    cart.rules = remembered
 
 
 def _view(user, cart: Cart) -> schemas.CartOut:
@@ -64,12 +39,12 @@ def _view(user, cart: Cart) -> schemas.CartOut:
         restaurant_id=r.id if r else None, restaurant_name=r.name if r else None,
         lines=lines, total=sum(line.line_total for line in lines),
         eta_minutes=max(preps) + geo.travel_minutes(r, user) if r else None,
-        applied_rules=applied(_rules(user, cart)))
+        applied_rules=describe(rules_for(user, cart), cart.rules))
 
 
 def view_cart(user) -> schemas.CartOut:
     with Session.begin() as s:
-        return _view(user, _cart(s, user))
+        return _view(user, load_cart(s, user))
 
 
 def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
@@ -85,9 +60,10 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
         raise Refusal("BAD_QUANTITY", f"Quantity must be between 1 and {config.MAX_QUANTITY}.",
                       "Use mode='set' with quantity=0 to remove a dish.")
 
+    if diet or exclude_allergens:  # kept even if the dish is refused below
+        remember(user, diet=diet, allergens=exclude_allergens)
     with Session.begin() as s:
-        cart = _cart(s, user)
-        _remember(user, cart, diet, exclude_allergens)
+        cart = load_cart(s, user, lock=True)
         items = dict(cart.items)
 
         if quantity == 0:  # removing is always allowed
@@ -97,7 +73,7 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
                 raise Refusal("NOT_DELIVERABLE", f"{restaurant.name} is in {restaurant.city}, not {user.city}.")
             if not geo.open_now(restaurant, user):
                 raise Refusal("RESTAURANT_CLOSED", f"{restaurant.name} is closed.", "Pick another restaurant.")
-            if reasons := blocked_reasons(dish, _rules(user, cart)):
+            if reasons := blocked_reasons(dish, rules_for(user, cart)):
                 raise Refusal("BLOCKED_BY_SAFETY_RULE", f"{dish.name} {'; '.join(reasons)}.",
                               "Do not retry this dish. Offer a safe alternative.")
             if items and cart.restaurant_id != restaurant.id:
@@ -112,92 +88,115 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
             items[dish_id] = total_qty
             cart.restaurant_id = restaurant.id
 
-        cart.items = items
+        cart.items, cart.approval_hash = items, None
+        void_confirmations(s, user)  # any change voids an earlier preview, even if changed back
         return _view(user, cart)
+
+
+def clear_cart(user) -> None:
+    """Start a new wish: empty cart, empty contract. Only the web app offers this."""
+    with Session.begin() as s:
+        cart = load_cart(s, user, lock=True)
+        cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, {}, None, None
+        void_confirmations(s, user)
 
 
 def _fingerprint(user, view: schemas.CartOut, rules: dict) -> str:
     """Anything that changes what the user agreed to changes this hash."""
     payload = [user.id, view.restaurant_id, [(x.dish_id, x.quantity, x.unit_price) for x in view.lines],
-               view.total, user.address, user.lat, user.lng, rules, user.diet, sorted(user.allergens), user.budget]
+               view.total, user.address, user.lat, user.lng, rules, user.diet, sorted(user.allergens),
+               sorted(user.untracked_allergens), user.budget]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
 def _checks(user, cart: Cart, view: schemas.CartOut) -> list[schemas.Check]:
-    cat, rules = catalog(), _rules(user, cart)
+    """The receipt: one line per clause of the contract, with the evidence."""
+    cat, rules, said = catalog(), rules_for(user, cart), cart.rules
     dishes = [cat.dishes[line.dish_id] for line in view.lines]
     restaurant = cat.restaurants[view.restaurant_id]
+    checks = []
 
-    bad_diet = [d.name for d in dishes if diet_violation(d, rules.diet)]
-    bad_allergen = [d.name for d in dishes if allergen_violations(d, rules.allergens)]
-    checks = [
-        schemas.Check(rule="open", passed=geo.open_now(restaurant, user) and restaurant.city == user.city,
-                      detail=f"{restaurant.name} must be open and deliver in {user.city}"),
-        schemas.Check(rule="diet", passed=not bad_diet,
-                      detail=f"not {rules.diet}: {', '.join(bad_diet)}" if bad_diet else f"every dish is {rules.diet}-safe"),
-        schemas.Check(rule="allergens", passed=not bad_allergen,
-                      detail=(f"unsafe: {', '.join(bad_allergen)}" if bad_allergen else
-                              f"free of {', '.join(sorted(rules.allergens))}" if rules.allergens else "no allergies listed")),
-    ]
-    if (limit := cart.rules.get("max_total")) is not None:
-        checks.append(schemas.Check(rule="price_limit", passed=view.total <= limit,
-                                    detail=f"Rs {view.total} against your limit of Rs {limit}"))
-    if (limit := cart.rules.get("max_eta_minutes")) is not None:
-        checks.append(schemas.Check(rule="delivery_time", passed=view.eta_minutes <= limit,
-                                    detail=f"{view.eta_minutes} min against your limit of {limit} min"))
+    def check(rule, passed, detail, severity="hard"):
+        checks.append(schemas.Check(rule=rule, passed=passed, detail=detail, severity=severity))
+
+    is_open = geo.open_now(restaurant, user) and restaurant.city == user.city
+    check("open", is_open, f"{restaurant.name} is {'open and delivers' if is_open else 'not delivering'} in {user.city}")
+    bad = [d.name for d in dishes if diet_violation(d, rules.diet)]
+    check("diet", not bad, f"not {rules.diet}: {', '.join(bad)}" if bad else f"every dish is {rules.diet}-safe")
+    bad = [d.name for d in dishes if allergen_violations(d, rules.allergens)]
+    check("allergens", not bad, f"unsafe: {', '.join(bad)}" if bad else
+          f"free of {', '.join(sorted(rules.allergens))}" if rules.allergens else "no tracked allergies listed")
+    if (limit := said.get("max_total")) is not None:
+        check("price_limit", view.total <= limit, f"Rs {view.total} against your limit of Rs {limit}")
+    if (limit := said.get("max_eta_minutes")) is not None:
+        check("delivery_time", view.eta_minutes <= limit, f"{view.eta_minutes} min against your limit of {limit} min")
+    if rules.untracked:
+        words = ", ".join(sorted(rules.untracked))
+        check("unverified_allergy", False, f"the menu data does not track {words}, so nobody can promise "
+              "these dishes are free of it", "approval")
+    if view.total > config.LARGE_ORDER_LIMIT:
+        check("large_order", False, f"Rs {view.total} is above Rs {config.LARGE_ORDER_LIMIT}", "approval")
+    if view.total > user.budget:
+        check("usual_budget", False, f"Rs {view.total} is above your usual budget of Rs {user.budget}", "warning")
     return checks
 
 
-def _approvals(user, total: int) -> list[schemas.Check]:
-    """Money rules that need the user's explicit yes rather than a flat no.
-    A limit passed by a model can add a check but never remove these."""
-    out = []
-    if total > user.budget:
-        out.append(schemas.Check(rule="default_budget", passed=False,
-                                 detail=f"Rs {total} is above your usual budget of Rs {user.budget}"))
-    if total > config.LARGE_ORDER_LIMIT:
-        out.append(schemas.Check(rule="large_order", passed=False,
-                                 detail=f"Rs {total} is above Rs {config.LARGE_ORDER_LIMIT}"))
-    return out
+def _allow_raised_limits(checks: list[schemas.Check], view: schemas.CartOut, raised: dict) -> None:
+    """A tool asked for a higher limit than the user gave. That is the user's call, so a
+    failed limit becomes a question instead of a flat no."""
+    for name, rule, actual in (("max_total", "price_limit", view.total),
+                               ("max_eta_minutes", "delivery_time", view.eta_minutes)):
+        for check in checks:
+            if check.rule == rule and not check.passed and actual <= raised.get(name, -1):
+                check.severity = "approval"
+                check.detail += f"; going up to {raised[name]} needs your OK"
 
 
 def preview_order(user, max_total=None, max_eta_minutes=None, diet=None,
                   exclude_allergens=(), approved_total=None) -> schemas.PreviewOut:
     with Session.begin() as s:
-        cart = _cart(s, user)
+        cart = load_cart(s, user, lock=True)
         if not cart.items:
             raise Refusal("EMPTY_CART", "The cart is empty.", "Add a dish first.")
-        _remember(user, cart, diet, exclude_allergens, max_total, max_eta_minutes)
+        raised = pin(cart, max_total=max_total, max_eta_minutes=max_eta_minutes,
+                     diet=diet, allergens=exclude_allergens)
+        if raised:  # remembered as a request, so the follow-up call need not repeat it
+            cart.rules = cart.rules | {"asked_raise": raised}
+        raised = cart.rules.get("asked_raise", {})
         view = _view(user, cart)
         checks = _checks(user, cart, view)
-        approvals = _approvals(user, view.total)
-        fingerprint = _fingerprint(user, view, cart.rules)
+        _allow_raised_limits(checks, view, raised)
         address = user.address or f"{user.city} city centre (default)"
 
         def result(status, next_step, confirmation_id=None):
             return schemas.PreviewOut(
                 status=status, confirmation_id=confirmation_id,
                 expires_in_seconds=config.CONFIRMATION_TTL_SECONDS if confirmation_id else None,
-                cart=view, checks=checks + approvals, delivery_address=address, next_step=next_step)
+                cart=view, checks=checks, delivery_address=address, next_step=next_step)
 
-        if not all(c.passed for c in checks):
+        void_confirmations(s, user)  # only the newest preview counts, so two ids can never place two orders
+        failed = [c for c in checks if not c.passed]
+        if any(c.severity == "hard" for c in failed):
             return result("blocked", "Tell the user which check failed and fix the cart. Do not order.")
 
-        if approvals:
+        if approvals := [c for c in failed if c.severity == "approval"]:
             # Approval only counts for a cart we already showed, so it takes two calls.
-            if cart.approval_hash != fingerprint or approved_total != view.total:
-                cart.approval_hash = fingerprint
+            asked = _fingerprint(user, view, cart.rules)
+            if cart.approval_hash != asked or approved_total != view.total:
+                cart.approval_hash = asked
                 return result("needs_approval",
-                              f"Ask the user to approve Rs {view.total}. Only after they agree, call "
-                              f"preview_order again with approved_total={view.total}.")
+                              f"Ask the user to approve: {'; '.join(c.detail for c in approvals)}. Only after they "
+                              f"agree, call preview_order again with approved_total={view.total}.")
             for check in approvals:
-                check.passed, check.detail = True, check.detail + " (approved by user)"
+                check.passed, check.detail = True, check.detail + " (you approved this)"
+                for name, rule in (("max_total", "price_limit"), ("max_eta_minutes", "delivery_time")):
+                    if check.rule == rule:  # the user agreed, so the contract itself changes
+                        cart.rules = cart.rules | {name: raised[name]}
 
-        # Only the newest preview can be ordered, so two ids can never place two orders.
-        s.execute(update(Confirmation).where(
-            Confirmation.user_id == user.id, Confirmation.used_at.is_(None)).values(used_at=now()))
+        cart.rules = {k: v for k, v in cart.rules.items() if k != "asked_raise"}
+        view.applied_rules = describe(rules_for(user, cart), cart.rules)
         confirmation_id = "cnf_" + secrets.token_urlsafe(18)
-        s.add(Confirmation(id=confirmation_id, user_id=user.id, cart_hash=fingerprint,
+        s.add(Confirmation(id=confirmation_id, user_id=user.id, cart_hash=_fingerprint(user, view, cart.rules),
                            expires_at=now() + timedelta(seconds=config.CONFIRMATION_TTL_SECONDS)))
         return result("ready", "Show this to the user and wait for a clear yes before place_order.",
                       confirmation_id)
@@ -210,23 +209,23 @@ def place_order(user, confirmation_id: str) -> schemas.OrderOut:
         if conf is None or conf.user_id != user.id:
             raise Refusal("INVALID_CONFIRMATION", "That confirmation id is not valid.", again)
         if conf.used_at is not None:
-            raise Refusal("CONFIRMATION_USED", "That confirmation id was already used.", again)
+            raise Refusal("CONFIRMATION_VOID", "That confirmation id was used, or the cart changed after it.", again)
         if conf.expires_at < now():
             raise Refusal("CONFIRMATION_EXPIRED", "That confirmation id has expired.", again)
-        cart = _cart(s, user)
+        cart = load_cart(s, user, lock=True)
         if not cart.items:
             raise Refusal("CART_CHANGED", "The cart is empty now.", again)
         view = _view(user, cart)
         if _fingerprint(user, view, cart.rules) != conf.cart_hash:
             raise Refusal("CART_CHANGED", "The cart or profile changed after the preview.", again)
-        if failed := [c for c in _checks(user, cart, view) if not c.passed]:
+        if failed := [c for c in _checks(user, cart, view) if not c.passed and c.severity == "hard"]:
             raise Refusal("CHECK_FAILED", "; ".join(c.detail for c in failed), again)
 
         # Single use even if two requests arrive together: only one update can match.
         claimed = s.execute(update(Confirmation).where(
             Confirmation.id == conf.id, Confirmation.used_at.is_(None)).values(used_at=now()))
         if claimed.rowcount != 1:
-            raise Refusal("CONFIRMATION_USED", "That confirmation id was already used.", again)
+            raise Refusal("CONFIRMATION_VOID", "That confirmation id was already used.", again)
 
         cat = catalog()
         order = Order(

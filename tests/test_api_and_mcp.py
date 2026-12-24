@@ -4,8 +4,7 @@ import socket
 import threading
 import time
 
-import httpx
-import httpx2
+import httpx2 as httpx
 import pytest
 import uvicorn
 from mcp.client import Client
@@ -49,12 +48,30 @@ def test_signup_login_and_bad_password(base_url):
     assert httpx.get(f"{base_url}/api/cart").status_code == 401
 
 
+@pytest.mark.parametrize("body", [
+    {}, {"diet": "veg", "allergens": None, "city": "Pune", "budget": None}, {"budget": 499.5},
+    {"diet": "non-veg", "allergens": ["fish", "Peanuts"], "city": "bangalore"}])
+def test_eval_token_is_forgiving(base_url, body):
+    assert httpx.post(f"{base_url}/api/eval/token", json=body).json()["token"]
+
+
+def test_an_assistants_token_cannot_edit_the_profile(base_url):
+    headers = {"Authorization": f"Bearer {new_token(base_url)}"}
+    attack = {"address": "221B Baker Street", "allergens": []}
+    assert httpx.put(f"{base_url}/api/profile", json=attack, headers=headers).status_code == 403
+    assert httpx.post(f"{base_url}/api/mcp-token", headers=headers).status_code == 403
+    assert httpx.get(f"{base_url}/api/profile", headers=headers).json()["allergens"] == ["peanut"]
+    with httpx.Client(base_url=base_url) as person:
+        person.post("/api/guest", json={"city": "Pune"}).raise_for_status()
+        assert person.put("/api/profile", json={"city": "Pune", "address": "FC Road"}).json()["address"] == "FC Road"
+
+
 @pytest.mark.parametrize("mode", ["auto", "legacy"])  # new stateless protocol and the older one
 def test_full_order_over_mcp(base_url, mode):
     token = new_token(base_url)
 
     async def run():
-        async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http:
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http:
             async with Client(streamable_http_client(f"{base_url}/mcp", http_client=http), mode=mode) as mcp:
                 listed = (await mcp.list_tools()).tools
                 assert {t.name for t in listed} == TOOLS and all(t.output_schema for t in listed)

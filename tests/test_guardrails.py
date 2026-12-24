@@ -7,7 +7,7 @@ import pytest
 from app import geo, orders, search
 from app.catalog import catalog
 from app.db import Confirmation, Session, now
-from app.guard import ALLERGENS, UnknownAllergen, normalise_allergens
+from app.guard import ALLERGENS, read_allergens
 
 DIETS = ("veg", "jain", "eggetarian", "nonveg")
 
@@ -93,10 +93,19 @@ def test_allergy_said_in_chat_sticks_to_the_cart(make_user):
         orders.add_to_cart(user, dish.id)  # no longer allowed for this order
 
 
-def test_untracked_allergy_is_not_guessed():
-    with pytest.raises(UnknownAllergen):
-        normalise_allergens(["sesame"])
-    assert normalise_allergens(["nuts", "Milk"]) == {"peanut", "tree_nut", "dairy"}
+def test_untracked_allergy_is_never_silently_accepted(make_user):
+    assert read_allergens(["nuts", "Milk", "Sesame"]) == ({"peanut", "tree_nut", "dairy"}, {"sesame"})
+    user = make_user(allergens=["sesame"])
+    assert "sesame" in search.search(user).notes[0]
+    orders.add_to_cart(user, pick(user).id)
+    first = orders.preview_order(user)
+    assert first.status == "needs_approval" and first.confirmation_id is None
+    assert orders.preview_order(user, approved_total=first.cart.total).status == "ready"
+
+    fishy = make_user(allergens=["fish"], city="Chennai")
+    fish_fry = next(d for d in catalog().dishes.values() if d.name.startswith("Fish Fry") and orderable(fishy, d))
+    with pytest.raises(orders.Refusal):
+        orders.add_to_cart(fishy, fish_fry.id)
 
 
 def ready(user, quantity=1):
@@ -120,17 +129,17 @@ def test_confirmation_id_rules(make_user):
     assert refusal_code(bob, preview.confirmation_id) == "INVALID_CONFIRMATION"
 
     orders.add_to_cart(alice, pick(alice).id)  # cart changes after preview
-    assert refusal_code(alice, preview.confirmation_id) == "CART_CHANGED"
+    assert refusal_code(alice, preview.confirmation_id) == "CONFIRMATION_VOID"
 
     old, new = ready(alice), ready(alice)
-    assert refusal_code(alice, old.confirmation_id) == "CONFIRMATION_USED"
+    assert refusal_code(alice, old.confirmation_id) == "CONFIRMATION_VOID"
     with Session.begin() as s:
         s.get(Confirmation, new.confirmation_id).expires_at = now() - timedelta(seconds=1)
     assert refusal_code(alice, new.confirmation_id) == "CONFIRMATION_EXPIRED"
 
     final = ready(alice)
     assert orders.place_order(alice, final.confirmation_id).status == "PLACED"
-    assert refusal_code(alice, final.confirmation_id) == "CONFIRMATION_USED"
+    assert refusal_code(alice, final.confirmation_id) == "CONFIRMATION_VOID"
 
 
 def test_large_order_needs_a_second_deliberate_call(make_user):
@@ -147,10 +156,54 @@ def test_large_order_needs_a_second_deliberate_call(make_user):
     assert orders.preview_order(user, approved_total=total).status == "ready"
 
 
-def test_a_generous_limit_cannot_switch_off_the_budget_check(make_user):
+def test_changing_the_cart_and_back_still_voids_the_id(make_user):
+    user = make_user()
+    preview = ready(user)
+    dish = pick(user)
+    orders.add_to_cart(user, dish.id)
+    orders.add_to_cart(user, dish.id, quantity=1, mode="set")
+    assert refusal_code(user, preview.confirmation_id) == "CONFIRMATION_VOID"
+
+
+def test_usual_budget_only_warns(make_user):
     user = make_user(budget=100)
     orders.add_to_cart(user, pick(user).id, quantity=3)
-    assert orders.preview_order(user, max_total=100_000).status == "needs_approval"
+    preview = orders.preview_order(user)
+    assert preview.status == "ready"
+    assert [c.severity for c in preview.checks if not c.passed] == ["warning"]
+
+
+def test_a_tool_cannot_quietly_raise_a_spoken_limit(make_user):
+    user = make_user()
+    orders.add_to_cart(user, pick(user).id, quantity=3)
+    total = orders.view_cart(user).total
+    assert orders.preview_order(user, max_total=total - 1).status == "blocked"
+    raised = orders.preview_order(user, max_total=100_000)
+    assert raised.status == "needs_approval" and raised.confirmation_id is None
+    assert orders.preview_order(user).status == "needs_approval"  # still asking, not forgotten
+    assert orders.preview_order(user, approved_total=total).status == "ready"
+
+
+def test_a_refused_dish_does_not_erase_the_allergy(make_user):
+    user = make_user(diet="veg")
+    dish = pick(user, allergens=["dairy"])
+    for extra in (["milk"], []):  # the second try "forgets" to mention it
+        with pytest.raises(orders.Refusal) as err:
+            orders.add_to_cart(user, dish.id, exclude_allergens=extra)
+        assert err.value.code == "BLOCKED_BY_SAFETY_RULE"
+    shown = [d for hit in search.search(user, limit=10).results for d in hit.dishes]
+    assert shown and not any("dairy" in d.allergens for d in shown)
+
+
+def test_restaurants_can_be_found_by_name(make_user):
+    user = make_user(allergens=["peanut"])
+    found = search.search(user, query="order from Dosa Junction 7")
+    assert [hit.restaurant_id for hit in found.results] == ["R007"]
+    assert all(d.name.startswith("Rasmalai") for d in
+               search.search(user, query="rasmalai from Dosa Junction 7").results[0].dishes)
+    # A place that does not exist is a question, never a near match.
+    missing = search.search(user, query="Spice House 7")
+    assert missing.results == [] and "no restaurant called" in missing.notes[0]
 
 
 def test_users_cannot_see_each_other(make_user):

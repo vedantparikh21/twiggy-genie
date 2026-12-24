@@ -7,11 +7,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from . import auth, orders, schemas, search
-from .guard import UnknownAllergen
 
 INSTRUCTIONS = """Twiggy food delivery. The user's diet, allergies, budget and city come from
 their account and are enforced by the server.
-- Pass the user's own limits (price, delivery minutes, extra allergies) to the tools.
+- Pass the user's own limits (price, delivery minutes, extra allergies) to the tools. The server
+  remembers them for this order; a limit can be raised only with the user's OK.
 - Ask ONE clarifying question only if you cannot act (nothing about food, price or taste; or
   "make it two" with an empty cart).
 - If nothing matches, say so and offer the `nearest` options. Never relax a limit without asking.
@@ -37,14 +37,12 @@ def session(ctx: Context):
         yield user
     except orders.Refusal as refusal:
         raise ToolError(str(refusal)) from None
-    except UnknownAllergen as unknown:
-        raise ToolError(f"UNVERIFIABLE_ALLERGEN: {unknown} Tell the user; do not guess.") from None
 
 
 @mcp.tool()
 def search_restaurants(
     ctx: Context,
-    query: Annotated[str | None, Field(description="Dish words, e.g. 'paneer biryani'")] = None,
+    query: Annotated[str | None, Field(description="Dish words and/or a restaurant name, e.g. 'paneer biryani' or 'Dosa Junction 7'")] = None,
     cuisine: Annotated[str | None, Field(description="South Indian, North Indian, Chinese, Biryani, Street Food, Healthy, Seafood or Desserts")] = None,
     veg_only: bool = False,
     max_price: Annotated[int | None, Field(description="Highest price of one dish, in rupees")] = None,

@@ -33,8 +33,12 @@ class Relaxation(BaseModel):
 
 
 class AppliedRules(BaseModel):
+    """The wish contract: profile rules plus what the user said about this order."""
     diet: str
     excluded_allergens: list[str]
+    unverifiable_allergens: list[str] = []
+    max_total: int | None = None
+    max_eta_minutes: int | None = None
 
 
 class SearchOut(BaseModel):
@@ -80,9 +84,12 @@ class CartOut(BaseModel):
 
 
 class Check(BaseModel):
+    """One line of the receipt. A failed `hard` line blocks the order, `approval`
+    needs the user's explicit OK, `warning` is only shown."""
     rule: str
     passed: bool
     detail: str
+    severity: Literal["hard", "approval", "warning"] = "hard"
 
 
 class PreviewOut(BaseModel):

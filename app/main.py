@@ -9,7 +9,6 @@ from starlette.concurrency import run_in_threadpool
 from . import api, auth
 from .catalog import catalog
 from .db import init_db
-from .guard import UnknownAllergen
 from .mcp_server import mcp
 from .orders import Refusal
 
@@ -44,10 +43,6 @@ def create_app() -> FastAPI:
     async def refused(_: Request, exc: Refusal):
         status = 404 if exc.code in ("UNKNOWN_DISH", "ORDER_NOT_FOUND") else 409
         return JSONResponse({"code": exc.code, "message": exc.message, "hint": exc.hint}, status)
-
-    @app.exception_handler(UnknownAllergen)
-    async def unknown(_: Request, exc: UnknownAllergen):
-        return JSONResponse({"code": "UNVERIFIABLE_ALLERGEN", "message": str(exc)}, 422)
 
     @app.get("/", include_in_schema=False)
     def home():

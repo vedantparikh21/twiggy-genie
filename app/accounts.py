@@ -3,8 +3,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import config
 from .catalog import catalog
-from .db import Session, User
-from .guard import normalise_allergens, normalise_diet
+from .db import Cart, Session, User
+from .guard import normalise_diet, read_allergens
 
 _CITY_ALIASES = {"bangalore": "Bengaluru", "bombay": "Mumbai", "new delhi": "Delhi", "madras": "Chennai"}
 
@@ -24,10 +24,17 @@ class Profile(BaseModel):
     def _diet(cls, value):
         return normalise_diet(value)
 
-    @field_validator("allergens")
+    @field_validator("allergens", mode="before")
     @classmethod
-    def _allergens(cls, value):
-        return sorted(normalise_allergens(value))
+    def _no_allergens(cls, value):
+        return [] if value is None else value
+
+    @field_validator("budget", mode="before")
+    @classmethod
+    def _whole_rupees(cls, value):
+        if value is None:
+            return config.DEFAULT_BUDGET
+        return int(value) if isinstance(value, float) else value
 
     @field_validator("city")
     @classmethod
@@ -41,6 +48,8 @@ class Profile(BaseModel):
 
 def _fields(profile: Profile) -> dict:
     data = profile.model_dump()
+    tracked, untracked = read_allergens(data["allergens"])
+    data["allergens"], data["untracked_allergens"] = sorted(tracked), sorted(untracked)
     centre = catalog().city_centres[profile.city]
     if data["lat"] is None or data["lng"] is None:
         data["lat"], data["lng"] = centre
@@ -51,6 +60,8 @@ def create_user(profile: Profile, email=None, password_hash=None, is_eval=False)
     with Session.begin() as s:
         user = User(email=email, password_hash=password_hash, is_eval=is_eval, **_fields(profile))
         s.add(user)
+        s.flush()
+        s.add(Cart(user_id=user.id, items={}, rules={}))
     return user
 
 
