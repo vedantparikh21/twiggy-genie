@@ -1,19 +1,27 @@
 """Search and menus. Unsafe dishes are filtered before anyone sees them."""
 import functools
 import re
+from dataclasses import dataclass
 
 from . import geo, schemas, wish
 from .catalog import catalog
-from .contract import describe, remember
-from .guard import blocked_reasons, normalise_diet, stricter_diet
+from .contract import clear_cart, describe, remember
+from .guard import blocked_reasons, lookup_allergen, normalise_diet, stricter_diet
+from .hindi import to_latin
 
-# Words that describe a craving, not a dish name. Assistants often put them in `query`.
+# Words that describe a craving or make a sentence, not a dish. Assistants often put them in `query`.
 _FILLER = set("""a an the some any food foods dish dishes meal lunch dinner breakfast snack something anything
     with and for from of in at order get want please me i my restaurant place light nice good best tasty
     whatever they recommend spicy hot mild sweet jain vegetarian vegan or under below within less than up upto max budget
     rs rupees inr free without no not non allergic allergy intolerant am is are to that this it make two three four five six ten
     people person persons min mins minute minutes hour hours arrive arrives deliver delivery delivered fast quick cheap
-    safe options option have can you eat today tonight now recommend ka ki ke se hai chahiye mujhe kuch""".split())
+    safe options option have can you eat today tonight now ka ki ke se hai chahiye mujhe kuch find show give suggest looking
+    look need would like love hungry what which who kid kids child wife husband friend mom dad surprise house home office
+    teekha tikha meetha chatpata mein kam rupaye tak andar bhi de do ek teen char karo kar main khana sirf plate plates
+    serve serves serving available near nearby around popular top rated highly rating go all kind type really very too just
+    im ill id us we he she family party time soon again more another bit little lot send bring there here open but except
+    craving feel feeling mood fresh only please thanks hello hi hey genie let lets see could should will be on by""".split())
+_NOT_THIS = {"no", "not", "without", "except", "minus", "bina", "but"}  # "no chicken", "anything but paneer"
 
 
 def dish_out(dish, restaurant, user) -> schemas.DishOut:
@@ -25,7 +33,7 @@ def dish_out(dish, restaurant, user) -> schemas.DishOut:
 
 
 def _words(text: str) -> set[str]:
-    return {w.rstrip("s") for w in re.findall(r"[a-z]+", text.lower()) if w not in _FILLER}
+    return {w.rstrip("s") for w in re.findall(r"[a-z]+", text.lower()) if w not in _FILLER and len(w.rstrip("s")) > 1}
 
 
 @functools.cache
@@ -35,47 +43,103 @@ def _vocabulary() -> frozenset[str]:
     return frozenset(w for name in names for w in _words(name))
 
 
-def _wanted(query: str, avoid: set[str]) -> tuple[list[set[str]], set[str]]:
-    """The dish words of a query as alternatives ("paneer or veg biryani"), and the words we ignored."""
-    parts = [_words(part) - avoid for part in re.split(r"\bor\b", query.lower())]
-    known = [part & _vocabulary() for part in parts]
-    if not any(known):  # nothing recognised: keep it, so "pizza" is an honest no
-        return [part for part in parts if part], set()
-    return [part for part in known if part], set().union(*parts) - set().union(*known)
+@dataclass
+class _Part:
+    """One thing the user asked for: all these words, and maybe veg or non-veg."""
+    words: set[str]
+    kind: str | None = None
+
+    def fits(self, dish, have: set[str]) -> bool:
+        return self.words <= have and (self.kind is None or (dish.veg_type == "veg") == (self.kind == "veg"))
 
 
-def _matches(wanted: list[set[str]], dish, restaurant) -> bool:
-    have = _words(f"{dish.name} {restaurant.cuisine}")
-    return not wanted or any(words <= have for words in wanted)
+def _part(text: str) -> _Part:
+    kind = None
+    if re.search(r"\bnon[\s-]?veg", text):
+        kind, text = "nonveg", re.sub(r"\bnon[\s-]?veg\w*", " ", text)
+    elif re.search(r"\bveg\b", text):
+        kind, text = "veg", re.sub(r"\bveg\b", " ", text)
+    return _Part(_words(text), kind)
+
+
+def _unwanted(query: str) -> tuple[list[set[str]], str]:
+    """Pull "no chicken" and "without paneer" out of a query: (names to skip, the rest).
+    They filter this search only; a taste is not an allergy, so nothing is pinned."""
+    skip, kept, tokens, i = [], [], re.findall(r"[a-z]+|[^a-z\s]", query), 0
+
+    def known(at):
+        return at < len(tokens) and tokens[at] != "veg" and tokens[at].rstrip("s") in _vocabulary()
+    while i < len(tokens):
+        at = i + 1
+        if tokens[i] in _NOT_THIS:
+            while at < len(tokens) and tokens[at] in ("any", "the", "more", "even"):
+                at += 1
+        if tokens[i] in _NOT_THIS and known(at):
+            while known(at):
+                run = set()
+                while known(at):
+                    run.add(tokens[at].rstrip("s"))
+                    at += 1
+                skip.append(run)
+                if at < len(tokens) and tokens[at] in ("or", "nor") and known(at + 1):
+                    at += 1
+            i = at
+        elif known(i) and at < len(tokens) and tokens[at] in ("nahi", "nahin", "mat"):
+            skip.append({tokens[i].rstrip("s")})
+            i = at + 1
+        else:
+            kept.append(tokens[i])
+            i += 1
+    return skip, " ".join(kept)
+
+
+def _wanted(query: str, avoid: set[str], split: str = r"\bor\b") -> tuple[list[_Part], set[str]]:
+    """What a query asks for, as alternatives ("paneer or veg biryani"), and the words we ignored."""
+    parts = [_part(text) for text in re.split(split, query)]
+    ignored = set()
+    if any(p.words & _vocabulary() for p in parts):  # nothing recognised: keep it, so "pizza" is an honest no
+        ignored = set().union(*(p.words - _vocabulary() for p in parts)) - avoid
+        for p in parts:
+            p.words &= _vocabulary()
+    for p in parts:
+        p.words -= avoid
+    return [p for p in parts if p.words or p.kind], ignored
+
+
+@functools.lru_cache(maxsize=4096)
+def _have(dish_id: str) -> frozenset[str]:
+    dish = catalog().dishes[dish_id]
+    return frozenset(_words(f"{dish.name} {catalog().restaurants[dish.restaurant_id].cuisine}"))
 
 
 def _named_restaurants(query: str, city: str):
-    """Is the query naming a restaurant? Returns (exact matches, similar names, leftover words).
+    """Is the query naming a restaurant? Returns (exact matches, similar names, the rest of the query).
 
-    Names look like "Dosa Junction 7". The number matters: "Spice House 7" must not
-    quietly become "Spice House 64"."""
-    tokens = re.findall(r"[a-z]+|\d+", query.lower())
-    numbers = {t for t in tokens if t.isdigit()}
-    exact, similar, used = [], [], set()
+    Names look like "Dosa Junction 7". The number matters: "Spice House 7" must not quietly become
+    "Spice House 64". The words must stand together: "a dosa to my house" names no restaurant."""
+    exact, similar, spans = [], [], []
     for r in catalog().restaurants.values():
         *base, number = r.name.lower().split()
-        if not set(base) <= set(tokens):
+        found = re.search(r"\b" + r"\s+".join(base) + r"\b(?:\s*#?\s*(\d+)\b(?!\s*(?:rs|rupee|min|plate|₹)))?", query)
+        if not found:
             continue
-        used |= set(base)
-        if r.city == city and (number in numbers or not numbers):
-            exact.append(r)
-        else:
-            similar.append(r)
-    left = " ".join(t for t in tokens if t not in used and not t.isdigit())
+        spans.append(found.group())
+        (exact if r.city == city and found[1] in (number, None) else similar).append(r)
+    left = query
+    for span in sorted(set(spans), key=len, reverse=True):
+        left = left.replace(span, " ")
     return exact, similar, left
 
 
 def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
            max_eta_minutes=None, min_spice=None, max_spice=None, veg_only=False, diet=None,
-           exclude_allergens=(), sort_by="rating", limit=5) -> schemas.SearchOut:
+           exclude_allergens=(), sort_by="rating", limit=5, start_new_order=False) -> schemas.SearchOut:
+    if start_new_order:  # first, so that what is said in this very search belongs to the new order
+        clear_cart(user, keep_allergies=True)
     # Assistants often paste the user's whole sentence as the query, so read it like a wish.
     # Diet and allergies found there join the contract; price and time only filter this search.
-    read = wish.read((query or "")[:300])
+    query = to_latin((query or "")[:300].lower())
+    read = wish.read(query)
     if diet and read.diet:
         diet = stricter_diet(normalise_diet(diet), read.diet)
     diet = diet or read.diet
@@ -85,6 +149,8 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
         max_price = min(max_price or per_dish, per_dish)
     max_eta_minutes = max_eta_minutes or read.max_eta_minutes
     unpinned = (max_price and "max_total" not in said) or (max_eta_minutes and "max_eta_minutes" not in said)
+    if min_spice is None and max_spice is None:
+        min_spice, max_spice = read.min_spice, read.max_spice
     contract = describe(rules, said)
     rules = rules.tighten("veg" if veg_only else None)  # for this search only
     # Limits already in the contract apply even if the assistant forgot to pass them.
@@ -99,10 +165,11 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
         notes.append(f"The menu data does not track {', '.join(sorted(rules.untracked))}. "
                      "Tell the user you cannot verify that allergy.")
 
+    place = None
     if query:
         exact, similar, left = _named_restaurants(query, user.city)
         if exact:
-            query, cuisine = left, None
+            query, cuisine, place = left, None, " or ".join(r.name for r in exact[:3])
             if closed := [r.name for r in exact if not geo.open_now(r, user)]:
                 notes.append(f"{', '.join(closed)} is closed right now.")
             open_places = [r for r in exact if geo.open_now(r, user)]
@@ -112,11 +179,33 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
                          + (f"Similar names here: {nearby}. " if nearby else "")
                          + "Which place or dish would the user like instead?")
             return schemas.SearchOut(results=[], applied_rules=contract, notes=notes, nearest=[])
-        if min_spice is None and max_spice is None and re.search(r"\bspicy\b", query):
-            min_spice = 3
-    words, ignored = _wanted(query or "", _words(" ".join(read.allergens)))
-    if ignored:
-        notes.append(f"No menu mentions {', '.join(sorted(ignored))}; searched without it.")
+    skip, rest = _unwanted(query)
+    avoid = _words(" ".join(read.allergens))
+    parts, ignored = _wanted(rest, avoid)
+
+    def matches(d) -> bool:
+        have = _have(d.id)
+        return (not parts or any(p.fits(d, have) for p in parts)) and not any(run <= have for run in skip)
+
+    def sold() -> bool:
+        return any(matches(d) for r in open_places for d in cat.menus[r.id])
+    if parts and not sold():  # "butter chicken with jeera rice" is two dishes
+        several, more = _wanted(rest, avoid, r"\b(?:or|and|with|plus|aur)\b|[,&+]")
+        if len(several) > 1:
+            whole, parts = parts, several
+            if sold():
+                ignored |= more
+                notes.append("No single dish has all of that, so each part is shown.")
+            else:
+                parts = whole
+    if allergen_words := sorted(w for w in ignored if lookup_allergen(w)):
+        notes.append(f"'{', '.join(allergen_words)}' was NOT excluded. If the user must avoid it, pass exclude_allergens.")
+    if ignored := sorted(w for w in ignored if not lookup_allergen(w)):
+        notes.append(f"No menu mentions {', '.join(ignored)}; searched without it.")
+    if re.search(r"[^\W\d_a-z]", query):
+        notes.append("Part of the request was not understood. Send dish names in English letters.")
+        if not (parts or read.clauses() or cuisine or read.min_spice or read.max_spice):
+            return schemas.SearchOut(results=[], applied_rules=contract, notes=notes, nearest=[])
     if unpinned:
         notes.append("Price and time filters applied to this search only. If they are the user's limits for "
                      "the order, pass them to preview_order.")
@@ -125,10 +214,10 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
         available = ", ".join(sorted({r.cuisine for r in open_places}))
         notes.append(f"No open {cuisine} restaurant in {user.city} right now. Available: {available}.")
 
-    def pool(skip: str | None = None):
-        """Safe dishes passing every filter except the one named in `skip`."""
+    def pool(relax: str | None = None):
+        """Safe dishes passing every filter except the one named in `relax`."""
         for r in open_places:
-            if cuisine and skip != "cuisine" and r.cuisine.lower() != cuisine.lower():
+            if cuisine and relax != "cuisine" and r.cuisine.lower() != cuisine.lower():
                 continue
             if min_rating and r.rating < min_rating:
                 continue
@@ -136,16 +225,16 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
             for d in cat.menus[r.id]:
                 if blocked_reasons(d, rules):
                     continue
-                if skip != "query" and not _matches(words, d, r):
+                if relax != "query" and not matches(d):
                     continue
-                if max_price is not None and skip != "max_price" and d.price > max_price:
+                if max_price is not None and relax != "max_price" and d.price > max_price:
                     continue
-                if (max_eta_minutes is not None and skip != "max_eta_minutes"
+                if (max_eta_minutes is not None and relax != "max_eta_minutes"
                         and d.prep_minutes + travel > max_eta_minutes):
                     continue
-                if min_spice is not None and skip != "min_spice" and d.spice_level < min_spice:
+                if min_spice is not None and relax != "min_spice" and d.spice_level < min_spice:
                     continue
-                if max_spice is not None and skip != "max_spice" and d.spice_level > max_spice:
+                if max_spice is not None and relax != "max_spice" and d.spice_level > max_spice:
                     continue
                 yield r, d, d.prep_minutes + travel
 
@@ -160,26 +249,40 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
     for r, d, eta in sorted(pool(), key=order):
         grouped.setdefault(r.id, {}).setdefault(d.name, (r, d, eta))
 
+    def covered(names) -> list[tuple]:
+        """The best dish for each part of the wish, then the rest."""
+        found = list(names.values())
+        first = [next((x for x in found if p.fits(x[1], _have(x[1].id))), None) for p in parts]
+        first = list({x[1].id: x for x in first if x}.values())
+        return first + [x for x in found if x not in first]
+    places = sorted(grouped.items(), key=lambda item: -sum(
+        any(p.fits(d, _have(d.id)) for _, d, _ in item[1].values()) for p in parts))
+
     hits = [
         schemas.RestaurantHit(
             restaurant_id=rid, name=cat.restaurants[rid].name, cuisine=cat.restaurants[rid].cuisine,
             rating=cat.restaurants[rid].rating, open_now=True,
-            dishes=[dish_out(d, r, user) for r, d, _ in list(names.values())[:4]],
+            dishes=[dish_out(d, r, user) for r, d, _ in covered(names)[:4]],
         )
-        for rid, names in list(grouped.items())[:max(1, min(limit, 10))]
+        for rid, names in places[:max(1, min(limit, 10))]
     ]
 
     nearest: list[schemas.Relaxation] = []
     if not hits:
-        if words and open_places:
-            named = [d for r in open_places for d in cat.menus[r.id] if _matches(words, d, r)]
+        asked = " ".join(query.split()) or "that"
+        if (parts or skip) and open_places:
+            named = [d for r in open_places for d in cat.menus[r.id] if matches(d)]
             unsafe = [d for d in named if blocked_reasons(d, rules)]
             if named and len(unsafe) == len(named):
                 why = sorted({reason for d in unsafe for reason in blocked_reasons(d, rules)})
-                notes.append(f"All {len(named)} dishes matching '{query}' are unsafe for you: {'; '.join(why)}.")
+                notes.append(f"All {len(named)} dishes matching '{asked}' are unsafe for you: {'; '.join(why)}.")
             elif not named:
-                notes.append(f"No open restaurant in {user.city} has a match for '{query}' right now.")
-        nearest = _nearest(pool, words or None, cuisine, max_price, max_eta_minutes, min_spice, max_spice)
+                notes.append(f"{place} has no match for '{asked}'." if place else
+                             f"No open restaurant in {user.city} has a match for '{asked}' right now.")
+        if any(k in said for k in ("diet", "max_total", "max_eta_minutes")):
+            notes.append("Limits said earlier for this order still apply. If the user has moved on to a different order, "
+                         "search again with start_new_order=true.")
+        nearest = _nearest(pool, parts or None, cuisine, max_price, max_eta_minutes, min_spice, max_spice)
     return schemas.SearchOut(results=hits, applied_rules=contract, notes=notes, nearest=nearest)
 
 
@@ -197,7 +300,7 @@ def _nearest(pool, query, cuisine, max_price, max_eta, min_spice, max_spice):
     for name, value, key, describe in options:
         if value is None:
             continue
-        found = sorted(pool(skip=name), key=key)
+        found = sorted(pool(relax=name), key=key)
         if found:
             r, d, eta = found[0]
             out.append(schemas.Relaxation(

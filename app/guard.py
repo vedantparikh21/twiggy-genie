@@ -18,7 +18,7 @@ _SYNONYMS = {word: found for found, words in {
                    "hazelnut, pecan, macadamia, brazil nut, pine nut, cashew nut",
     ("dairy",): "milk, doodh, lactose, casein, whey, paneer, cheese, butter, makhan, ghee, curd, dahi, yogurt, yoghurt, "
                 "cream, malai, khoya, mawa, milk product",
-    ("gluten",): "wheat, gehu, maida, atta, sooji, suji, rava, semolina, barley, rye, bread",
+    ("gluten",): "wheat, gehu, maida, atta, sooji, suji, rava, semolina, barley, rye, bread, celiac, coeliac",
     ("soy",): "soya, soybean, soya bean, tofu, soy sauce, soya sauce",
     ("egg",): "anda, ande, mayonnaise, mayo, egg white, egg yolk",
     ("shellfish",): "shell fish, seafood, prawn, shrimp, crab, lobster, jhinga, crustacean",

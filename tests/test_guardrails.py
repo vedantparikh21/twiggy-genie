@@ -285,3 +285,70 @@ def test_parallel_adds_all_count(make_user):
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(lambda d: orders.add_to_cart(user, d), dishes))
     assert {x.dish_id for x in orders.view_cart(user).lines} == set(dishes)
+
+
+# ---------- found by the second review
+
+def names(found):
+    return {d.name.split(" (")[0] for hit in found.results for d in hit.dishes}
+
+
+def test_a_diet_given_for_the_new_order_survives_starting_it(make_user):
+    user = make_user(diet="nonveg", budget=5000)
+    chicken = next(d for d in catalog().dishes.values() if d.veg_type == "nonveg" and orderable(user, d))
+    orders.add_to_cart(user, chicken.id)
+    orders.preview_order(user, max_total=1)
+    found = search.search(user, query="idli", diet="jain", start_new_order=True)
+    assert orders.view_cart(user).lines == [] and found.applied_rules.max_total is None
+    for start in (True, False):  # the older way of starting a new order keeps it too
+        with pytest.raises(orders.Refusal) as err:
+            orders.add_to_cart(user, chicken.id, start_new_order=start)
+        assert err.value.code == "BLOCKED_BY_SAFETY_RULE"
+    assert search.search(user, query="chicken", start_new_order=True).applied_rules.diet == "nonveg"
+
+
+def test_a_refused_new_order_leaves_the_old_cart(make_user):
+    user = make_user(budget=5000)
+    before = ready(user).cart
+    elsewhere = next(d for d in catalog().dishes.values() if catalog().restaurants[d.restaurant_id].city == "Pune")
+    with pytest.raises(orders.Refusal):
+        orders.add_to_cart(user, elsewhere.id, start_new_order=True)
+    assert orders.view_cart(user).lines == before.lines
+
+
+@pytest.mark.parametrize("query", ["find something spicy under 300", "I'm vegetarian, something under 300",
+                                   "what's good for dinner tonight?", "teekha kuch", "300 रुपये से कम में कुछ तीखा"])
+def test_everyday_openers_find_food(make_user, query):
+    assert search.search(make_user(diet="nonveg"), query=query).results
+
+
+@pytest.mark.parametrize("city,query,wanted,banned", [
+    ("Bengaluru", "anything but paneer", None, "Paneer"), ("Hyderabad", "biryani, no chicken", "Biryani", "Chicken"),
+    ("Mumbai", "non veg biryani", "Biryani", "Veg"), ("Bengaluru", "send a masala dosa to my house", "Dosa", None),
+    ("Mumbai", "चिकन बिरयानी", "Chicken Biryani", None), ("Bengaluru", "डोसा", "Dosa", None)])
+def test_a_search_means_what_it_says(make_user, city, query, wanted, banned):
+    found = names(search.search(make_user(diet="nonveg", city=city), query=query))
+    assert found and all(wanted is None or wanted in n for n in found)
+    assert not any(banned and banned in n for n in found)
+
+
+def test_not_spicy_is_not_spicy(make_user):
+    found = search.search(make_user(diet="nonveg"), query="less spicy paneer")
+    assert found.results and all(d.spice_level <= 2 for r in found.results for d in r.dishes)
+
+
+def test_two_dishes_in_one_search(make_user):
+    found = search.search(make_user(diet="nonveg"), query="butter chicken with jeera rice")
+    top = {d.name.split(" (")[0] for d in found.results[0].dishes}
+    assert {"Butter Chicken", "Jeera Rice"} <= top and "each part" in found.notes[0]
+
+
+def test_a_restaurant_is_named_only_by_its_name(make_user):
+    user = make_user(diet="nonveg")
+    for query in ("masala dosa from Dosa Junction under 300", "2 masala dosa from Dosa Junction"):
+        assert not any("no restaurant with that name" in n for n in search.search(user, query=query).notes)
+
+
+def test_an_allergen_word_that_was_not_understood_is_never_hidden(make_user):
+    found = search.search(make_user(diet="nonveg"), query="dessert with nuts")
+    assert any("NOT excluded" in n for n in found.notes)

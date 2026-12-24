@@ -7,17 +7,22 @@ _WORDS = {
     "मक्खन": "butter", "अंडा": "anda", "अंडे": "anda", "अण्डा": "anda", "अण्डे": "anda", "काजू": "kaju", "बादाम": "badam",
     "अखरोट": "walnut", "पिस्ता": "pista", "गेहूं": "wheat", "गेहूँ": "wheat", "मैदा": "maida", "सूजी": "sooji",
     "सोया": "soya", "झींगा": "jhinga", "झींगे": "jhinga", "केकड़ा": "crab", "मछली": "fish", "तिल": "sesame", "सरसों": "mustard",
-    "एलर्जी": "allergy", "एलर्जिक": "allergic",
+    "नट्स": "nuts", "पीनट": "peanut", "पीनट्स": "peanuts", "प्रॉन": "prawn", "मिल्क": "milk",
+    "एलर्जी": "allergy", "ऐलर्जी": "allergy", "एलर्जिक": "allergic",
     # limits and grammar
     "और": "aur", "या": "ya", "नहीं": "nahi", "नही": "nahi", "बिना": "bina", "मत": "mat", "के": "ke", "से": "se", "में": "mein",
     "कम": "kam", "तक": "tak", "अंदर": "andar", "नीचे": "neeche", "रुपये": "rupaye", "रुपए": "rupaye", "रुपया": "rupaye",
     "मिनट": "min", "घंटा": "ghante", "घंटे": "ghante", "आधा": "aadhe", "आधे": "aadhe", "है": "hai", "मुझे": "mujhe",
+    "की": "ki", "का": "ka", "भी": "bhi", "कुछ": "kuch", "चाहिए": "chahiye", "क्या": "kya", "मैं": "main", "प्लीज": "please",
+    "प्लीज़": "please", "प्लेट": "plate", "दे": "de", "हो": "ho", "गया": "gaya", "गई": "gayi", "खाना": "khana", "सिर्फ": "sirf", "वेज": "veg", "नॉनवेज": "nonveg",
     "जैन": "jain", "शाकाहारी": "shakahari", "तीखा": "teekha", "तीखी": "teekha", "मीठा": "meetha",
     "एक": "ek", "दो": "do", "तीन": "teen", "चार": "char",
     # consent
     "हाँ": "haan", "हां": "haan", "जी": "ji", "ठीक": "theek", "कर": "kar", "करो": "karo", "ऑर्डर": "order", "कन्फर्म": "confirm",
     # common dishes, for basic mode
     "बिरयानी": "biryani", "डोसा": "dosa", "चिकन": "chicken", "इडली": "idli", "समोसा": "samosa",
+    "मसाला": "masala", "चावल": "rice", "गुलाब": "gulab", "जामुन": "jamun", "चाट": "chaat", "मटन": "mutton", "वड़ा": "vada",
+    "कॉफी": "coffee",
 }
 _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 # \b is unreliable next to Devanagari vowel signs, so say "not inside a Devanagari word" directly.

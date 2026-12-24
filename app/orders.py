@@ -9,7 +9,7 @@ from sqlalchemy import select, update
 
 from . import config, geo, schemas
 from .catalog import catalog
-from .contract import describe, load_cart, pin, remember, rules_for, void_confirmations
+from .contract import HEALTH, clear_cart, describe, load_cart, pin, remember, rules_for, void_confirmations
 from .db import Cart, Confirmation, Order, Session, now
 from .guard import allergen_violations, blocked_reasons, diet_violation
 
@@ -61,12 +61,13 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
         raise Refusal("BAD_QUANTITY", f"Quantity must be between 1 and {config.MAX_QUANTITY}.",
                       "Use mode='set' with quantity=0 to remove a dish.")
 
-    if start_new_order:
-        clear_cart(user, keep_allergies=True)
     if diet or exclude_allergens:  # kept even if the dish is refused below
         remember(user, diet=diet, allergens=exclude_allergens)
     with Session.begin() as s:
         cart = load_cart(s, user, lock=True)
+        if start_new_order:  # inside this transaction, so a refusal below leaves the old cart as it was
+            # A diet stays too: it may have been said a moment ago, for this new order.
+            cart.items, cart.rules = {}, {k: v for k, v in cart.rules.items() if k in ("diet", *HEALTH)}
         items = dict(cart.items)
 
         if quantity == 0:  # removing is always allowed
@@ -94,16 +95,6 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
         cart.items, cart.approval_hash = items, None
         void_confirmations(s, user)  # any change voids an earlier preview, even if changed back
         return _view(user, cart)
-
-
-def clear_cart(user, keep_allergies: bool = False) -> None:
-    """Start a new wish: empty cart, empty contract. An assistant can do this too, but the
-    allergies it was told about stay: only the user, on the website, can clear those."""
-    with Session.begin() as s:
-        cart = load_cart(s, user, lock=True)
-        kept = {k: v for k, v in cart.rules.items() if k in ("allergens", "untracked")} if keep_allergies else {}
-        cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, kept, None, None
-        void_confirmations(s, user)
 
 
 def _fingerprint(user, view: schemas.CartOut, rules: dict) -> str:

@@ -11,6 +11,7 @@ from .db import Cart, Confirmation, Session, now
 from .guard import Rules, normalise_diet, read_allergens, stricter_diet
 
 LIMITS = ("max_total", "max_eta_minutes")
+HEALTH = ("allergens", "untracked")
 
 
 def load_cart(s, user, lock: bool = False) -> Cart:
@@ -77,6 +78,16 @@ def drop_limit(user, name: str) -> None:
     with Session.begin() as s:
         cart = load_cart(s, user, lock=True)
         cart.rules = {k: v for k, v in cart.rules.items() if k != name}
+        void_confirmations(s, user)
+
+
+def clear_cart(user, keep_allergies: bool = False) -> None:
+    """Start a new wish: empty cart, empty contract. An assistant can do this too, but the
+    allergies it was told about stay: only the user, on the website, can clear those."""
+    with Session.begin() as s:
+        cart = load_cart(s, user, lock=True)
+        kept = {k: v for k, v in cart.rules.items() if k in HEALTH} if keep_allergies else {}
+        cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, kept, None, None
         void_confirmations(s, user)
 
 

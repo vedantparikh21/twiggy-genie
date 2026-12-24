@@ -14,7 +14,7 @@ their account and are enforced by the server.
 - Pass the user's price limit and delivery minutes for the order to preview_order, and extra allergies
   or a stricter diet to any tool. The server remembers those for this order; a limit can be raised only
   with the user's OK. max_price and max_eta_minutes in search_restaurants only filter that search.
-- When the user moves on to a different order, call add_to_cart with start_new_order=true.
+- When the user moves on to a different order, make the first search with start_new_order=true.
 - Ask ONE clarifying question only if you cannot act (nothing about food, price or taste; or
   "make it two" with an empty cart).
 - If nothing matches, say so and offer the `nearest` options. Never relax a limit without asking.
@@ -62,13 +62,16 @@ def search_restaurants(
     exclude_allergens: Allergens = None,
     sort_by: Literal["rating", "price", "eta"] = "rating",
     limit: Annotated[int, Field(ge=1, le=10)] = 5,
+    start_new_order: Annotated[bool, Field(
+        description="Only when the user has moved on to a different order: empties the cart and forgets the old order's price, time and diet")] = False,
 ) -> schemas.SearchOut:
     """Find open restaurants and safe dishes in the user's city, with dish ids ready for add_to_cart."""
     with session(ctx) as user:
         return search.search(
             user, query=query, cuisine=cuisine, veg_only=veg_only, diet=diet, max_price=max_price,
             min_rating=min_rating, max_eta_minutes=max_eta_minutes, min_spice=min_spice,
-            max_spice=max_spice, exclude_allergens=exclude_allergens or [], sort_by=sort_by, limit=limit)
+            max_spice=max_spice, exclude_allergens=exclude_allergens or [], sort_by=sort_by, limit=limit,
+            start_new_order=start_new_order)
 
 
 @mcp.tool()
@@ -91,7 +94,7 @@ def add_to_cart(
     diet: Diet = None,
     exclude_allergens: Allergens = None,
     start_new_order: Annotated[bool, Field(
-        description="Only when the user has moved on to a different order: empties the cart and forgets the old order's limits first")] = False,
+        description="Only when the user has moved on to a different order: empties the cart and forgets the old order's price and time limits first")] = False,
 ) -> schemas.CartOut:
     """Add, change or remove a dish. Unsafe or closed choices are refused."""
     with session(ctx) as user:
