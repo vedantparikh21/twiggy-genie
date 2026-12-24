@@ -22,12 +22,22 @@ async function api(path, method = "GET", body) {
     method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && path !== "/login") sessionEnded();
   if (!response.ok) {
     const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg.replace("Value error, ", "")).join(" ") : data.detail;
     throw Object.assign(new Error(detail || data.message || "That did not work. Please try again."), { status: response.status });
   }
   return data;
 }
+
+function sessionEnded() {
+  if ($("app").hidden) return;
+  $("app").hidden = $("nav").hidden = true;
+  $("welcome").hidden = false;
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  $("start").querySelector(".error").textContent = "Your session ended. Please log in again.";
+}
+window.addEventListener("unhandledrejection", (e) => { if (!$("app").hidden) note(e.reason?.message || "That did not work. Please try again."); });
 
 // ---------- profile form (used on the welcome page and in the dialog)
 function profileFields(p = {}) {
@@ -53,15 +63,19 @@ function readProfile(form) {
 // ---------- welcome
 let mode = "guest";
 $("start-profile").append(profileFields());
-document.querySelectorAll(".tabs button").forEach((tab) => tab.onclick = () => {
-  mode = tab.dataset.mode;
-  document.querySelectorAll(".tabs button").forEach((t) => t.setAttribute("aria-pressed", t === tab));
+function choose(chosen) {
+  mode = chosen;
+  document.querySelectorAll(".tabs button").forEach((t) => t.setAttribute("aria-pressed", t.dataset.mode === mode));
   $("credentials").hidden = mode === "guest";
   $("start-profile").hidden = mode === "login";
   $("guest-hint").hidden = mode !== "guest";
-  document.querySelectorAll("#credentials input").forEach((i) => i.required = mode !== "guest");
+  // A hidden field that is invalid would block the form without a word, so hidden fields are off.
+  document.querySelectorAll("#credentials input").forEach((i) => { i.required = mode !== "guest"; i.disabled = mode === "guest"; });
+  document.querySelectorAll("#start-profile input, #start-profile select").forEach((i) => { i.disabled = mode === "login"; });
   $("start").querySelector(".primary").textContent = mode === "login" ? "Log in" : mode === "signup" ? "Create account" : "Start ordering";
-});
+}
+document.querySelectorAll(".tabs button").forEach((tab) => { tab.onclick = () => choose(tab.dataset.mode); });
+choose("guest");
 $("start").onsubmit = async (event) => {
   event.preventDefault();
   const form = event.target, error = form.querySelector(".error");
@@ -94,8 +108,12 @@ function showCart(cart) {
   showContract(cart.applied_rules);
   if (!cart.lines.length) return $("cart").replaceChildren(el("p", { className: "hint", textContent: "Nothing here yet. Tell Genie what you want." }));
   const set = async (dish_id, quantity) => {
-    try { showCart(await api("/cart/items", "POST", { dish_id, quantity, mode: "set" })); staleReceipts(); }
-    catch (e) { note(e.message); }
+    const pressed = document.activeElement?.ariaLabel, steppers = () => [...$("cart").querySelectorAll(".stepper button")];
+    steppers().forEach((b) => { b.disabled = true; });  // one change at a time, so no tap is lost
+    try {
+      showCart(await api("/cart/items", "POST", { dish_id, quantity, mode: "set" })); staleReceipts();
+      (steppers().find((b) => b.ariaLabel === pressed) || $("text")).focus();  // the keyboard stays where it was
+    } catch (e) { note(e.message); steppers().forEach((b) => { b.disabled = false; }); }
   };
   $("cart").replaceChildren(el("strong", { textContent: cart.restaurant_name }),
     ...cart.lines.map((x) => el("div", { className: "item" },
@@ -128,7 +146,7 @@ function receipt(p) {
     el("hr"), el("div", { className: "sum" }, el("strong", { textContent: `Total, ${p.cart.eta_minutes} min` }), el("strong", { textContent: rupees(p.cart.total) })), el("hr"),
     el("ul", {}, ...p.checks.map((c) => el("li", { className: c.passed ? "pass" : c.severity, textContent: c.detail.replaceAll("Rs ", "₹") }))),
     el("div", { className: "stamp " + p.status, textContent: stamp }),
-    action && el("button", { className: "primary", textContent: action, onclick: () => send("yes") }));
+    action && el("button", { className: "primary", textContent: action, onclick: () => send("confirm this receipt", action) }));
 }
 
 function tracker(order) {
@@ -153,12 +171,12 @@ function tracker(order) {
 }
 
 let busy = false;
-async function send(text) {
+async function send(text, shown = text) {
   text = text.trim();
   if (!text || busy) return;
-  busy = true; $("send").disabled = true; $("text").value = ""; $("ideas").replaceChildren();
+  busy = true; $("send").disabled = $("new-wish").disabled = true; $("text").value = ""; $("ideas").replaceChildren();
   staleReceipts();
-  say("me", text);
+  say("me", shown);
   const steps = el("ol"), summary = el("summary"), trace = el("details", { className: "trace", hidden: true }, summary, steps);
   log.append(trace);
   const answer = say("genie", "");
@@ -185,6 +203,7 @@ async function send(text) {
   };
   try {
     const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (response.status === 401) sessionEnded();
     if (!response.ok) throw new Error(response.status === 429 ? "That was a lot of wishes at once. Give me a minute." : "I could not hear that. Please try again.");
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     for (let buffer = "";;) {
@@ -199,7 +218,7 @@ async function send(text) {
   if (order) log.append(tracker(order));
   scroll(); speak(answer.textContent);
   paper?.querySelectorAll("button").forEach((b) => { b.disabled = false; });
-  busy = false; $("send").disabled = false; $("text").focus();
+  busy = false; $("send").disabled = $("new-wish").disabled = false; $("text").focus();
 }
 $("composer").onsubmit = (event) => { event.preventDefault(); send($("text").value); };
 
@@ -263,7 +282,7 @@ async function open() {
   try { past = await api("/chat"); } catch (e) { $("welcome").hidden = false; return; }
   $("welcome").hidden = true; $("app").hidden = $("nav").hidden = false;
   log.replaceChildren(); showCart(past.cart);
-  past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", m.content));
+  past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", m.content === "confirm this receipt" ? "Yes" : m.content));
   if (!past.messages.length) greet();
   const [latest] = await api("/orders");
   if (latest && !["DELIVERED", "CANCELLED"].includes(latest.status)) log.append(tracker(latest));

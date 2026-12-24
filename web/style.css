@@ -32,7 +32,7 @@ nav button:hover { border-color: #fff; }
 
 /* welcome */
 #welcome { flex: 1; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 26rem);
-  gap: 3rem; align-content: center; justify-content: center; padding: 2rem clamp(1rem, 6vw, 6rem); }
+  gap: 3rem; align-content: safe center; justify-content: center; padding: 2rem clamp(1rem, 6vw, 6rem); }
 .pitch { align-self: center; max-width: 34rem; }
 .pitch h2 { font-size: clamp(2.6rem, 6vw, 4.6rem); font-weight: 700; color: var(--leaf); line-height: .95; margin-bottom: 1.2rem; }
 .example { font: 500 1.3rem/1.35 var(--display); border-left: 5px solid var(--marigold); padding-left: 1rem; }
