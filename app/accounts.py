@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from . import config
 from .catalog import catalog
 from .db import Cart, Session, User
-from .guard import normalise_diet, read_allergens
+from . import wish
+from .guard import normalise_diet, read_allergens, stricter_diet, tastes_in
 
 _CITY_ALIASES = {"bangalore": "Bengaluru", "bombay": "Mumbai", "new delhi": "Delhi", "madras": "Chennai"}
 
@@ -24,6 +25,7 @@ class Profile(BaseModel):
     city: str = "Bengaluru"
     budget: int = Field(default=config.DEFAULT_BUDGET, ge=1, le=100_000)
     name: str = Field(default="", max_length=80, pattern=_CLEAN)
+    taste: str = Field(default="", max_length=200, pattern=_CLEAN)  # "not too spicy": a wish, not a safety rule
     address: str = Field(default="", max_length=300, pattern=_CLEAN)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lng: float | None = Field(default=None, ge=-180, le=180)
@@ -55,9 +57,18 @@ class Profile(BaseModel):
         raise ValueError(f"We deliver only in {', '.join(sorted(catalog().city_centres))}.")
 
 
-def _fields(profile: Profile) -> dict:
+def _fields(profile: Profile, saved=()) -> dict:
+    """`saved`: untracked allergies already on file. The form sends them back, and they must not be read a second time."""
     data = profile.model_dump()
-    tracked, untracked = read_allergens(data["allergens"])
+    kept = {a for a in data["allergens"] if a in saved}
+    entries = [a for a in data["allergens"] if a not in saved]
+    # People mix up the two boxes. An allergy in the taste box is an allergy, and the other way round.
+    in_taste = wish.read(data["taste"])
+    tracked, untracked = read_allergens([*entries, *in_taste.allergens])
+    untracked |= kept
+    data["diet"] = stricter_diet(data["diet"], in_taste.diet)
+    moved = [taste for taste in tastes_in(entries) if taste not in data["taste"]]
+    data["taste"] = ", ".join([*filter(None, [data["taste"].strip()]), *moved])[:200]
     data["allergens"], data["untracked_allergens"] = sorted(tracked), sorted(untracked)
     centre = catalog().city_centres[profile.city]
     if data["lat"] is None or data["lng"] is None:
@@ -77,6 +88,6 @@ def create_user(profile: Profile, email=None, password_hash=None, is_eval=False)
 def update_profile(user_id: int, profile: Profile) -> User:
     with Session.begin() as s:
         user = s.get(User, user_id)
-        for key, value in _fields(profile).items():
+        for key, value in _fields(profile, user.untracked_allergens or ()).items():
             setattr(user, key, value)
     return user

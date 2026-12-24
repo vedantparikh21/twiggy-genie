@@ -3,10 +3,11 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, ForeignKey, String, create_engine, event, func, select, text
+from sqlalchemy import JSON, ForeignKey, String, create_engine, event, func, inspect, select, text, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .config import DATABASE_URL
+from .guard import tastes_in
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -73,6 +74,7 @@ class User(Base):
     allergens: Mapped[list] = mapped_column(JSON)
     untracked_allergens: Mapped[list] = mapped_column(JSON, default=list)  # e.g. sesame
     budget: Mapped[int]
+    taste: Mapped[str] = mapped_column(default="", server_default="")  # "not too spicy": a wish, never a safety rule
     city: Mapped[str]
     address: Mapped[str] = mapped_column(default="")
     lat: Mapped[float]
@@ -131,12 +133,28 @@ class Chat(Base):
     pending: Mapped[dict | None] = mapped_column(JSON)          # what a plain "yes" would now mean
 
 
+class Reminder(Base):
+    """"Ping me when khichdi is available." See reminders.py."""
+    __tablename__ = "reminders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    dish: Mapped[str]  # the words of the dish, e.g. "khichdi"
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
 def init_db() -> None:
     """Create tables and load the dataset the first time."""
     with engine.begin() as conn:
         if engine.dialect.name == "postgresql":  # two instances starting together take turns
             conn.execute(text("SELECT pg_advisory_xact_lock(20261226)"))
         Base.metadata.create_all(conn)
+        if "taste" not in {c["name"] for c in inspect(conn).get_columns("users")}:  # a database from before this column
+            conn.execute(text("ALTER TABLE users ADD COLUMN taste VARCHAR NOT NULL DEFAULT ''"))
+            for user_id, saved in conn.execute(select(User.id, User.untracked_allergens)).all():
+                # The old reader stored "not allergy but not too spicy" as the allergy "but too spicy".
+                real = [a for a in saved or [] if not ({"too", "but"} & set(a.split()) and tastes_in([a]))]
+                if real != (saved or []):
+                    conn.execute(update(User).where(User.id == user_id).values(untracked_allergens=real, taste="not too spicy"))
         if conn.scalar(select(func.count()).select_from(Restaurant)):
             return
         for model, filename in ((Restaurant, "restaurants.json"), (Dish, "dishes.json")):

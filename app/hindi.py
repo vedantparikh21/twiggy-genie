@@ -14,7 +14,7 @@ _WORDS = {
     # limits and grammar
     "और": "aur", "या": "ya", "नहीं": "nahi", "नही": "nahi", "बिना": "bina", "मत": "mat", "के": "ke", "से": "se", "में": "mein",
     "कम": "kam", "तक": "tak", "अंदर": "andar", "नीचे": "neeche", "रुपये": "rupaye", "रुपए": "rupaye", "रुपया": "rupaye",
-    "मिनट": "min", "घंटा": "ghante", "घंटे": "ghante", "आधा": "aadhe", "आधे": "aadhe", "है": "hai", "मुझे": "mujhe",
+    "मिनट": "min", "घंटा": "ghante", "घंटे": "ghante", "आधा": "aadhe", "आधे": "aadhe", "है": "hai", "मुझे": "mujhe", "कोई": "koi",
     "की": "ki", "का": "ka", "भी": "bhi", "कुछ": "kuch", "चाहिए": "chahiye", "क्या": "kya", "मैं": "main", "प्लीज": "please",
     "प्लीज़": "please", "प्लेट": "plate", "दे": "de", "हो": "ho", "गया": "gaya", "गई": "gayi", "खाना": "khana", "सिर्फ": "sirf", "वेज": "veg", "नॉनवेज": "nonveg",
     "जैन": "jain", "शाकाहारी": "shakahari", "तीखा": "teekha", "तीखी": "teekha", "मीठा": "meetha",

@@ -97,8 +97,8 @@ def _start_session(response: Response, user: User) -> dict:
 
 
 def _profile(user: User) -> dict:
-    return {k: getattr(user, k) for k in ("email", "name", "diet", "allergens", "untracked_allergens",
-                                          "budget", "city", "address", "lat", "lng", "is_eval")}
+    return {k: getattr(user, k) for k in ("email", "name", "diet", "allergens", "untracked_allergens", "taste", "budget", "city", "address",
+                                         "lat", "lng", "is_eval")}
 
 
 @router.head("/health", include_in_schema=False)

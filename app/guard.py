@@ -24,8 +24,23 @@ _SYNONYMS = {word: found for found, words in {
     ("shellfish",): "shell fish, seafood, prawn, shrimp, crab, lobster, jhinga, crustacean",
 }.items() for word in words.split(", ")}
 
-_NOISE = set("""allergy allergies allergic allergen intolerant intolerance sensitive sensitivity free no none nil na n a an not
-    any all to of the my i am have is are severe mild products product items food contains containing with nothing se hai""".split())
+# People also write "none" or "no allergy, just not too spicy" in an allergy box. That is not an allergy.
+# Only these words may stand between "no" and "allergy": "no fish, severe allergy" is an allergy.
+_NO_ALLERGY = re.compile(r"\b(?:no|not|nil|zero|without|koi|dont have|do not have|havent got)\s+(?:(?:any|an?|known|other|food|such|real|specific|really|have|got) ){0,3}"
+                         r"al+erg\w*(?: (?:nahi|nahin|hai|as such|at all|that i know of|to (?:anything|any food|any|food)))*|\bal+erg\w* (?:nahi|nahin|none|nil)\b")
+# Words that name no food, so dropping them can never drop an allergy.
+_NOISE = set("""but except too so just only please very really else such anything everything nope nill na dont don t m im ve got we they them
+    koi kuch nahi nahin as at it be should allergy allergies allergic allergen intolerant intolerance sensitive sensitivity free no none nil na n a an not
+    any all to of the my i am have is are severe mild products product items food foods contains containing with nothing se hai hoon mujhe par lekin chahiye
+    like love prefer enjoy dislike hate avoid avoiding eat eating cant can cannot never without other thing things that this know keep me for fan
+    give gives make makes sick rash hives reaction upsets stomach because""".split())
+# A taste is made of these words and nothing else. One unknown word, or any doubt, and the entry stays an allergy.
+_HOW = set("spicy spice spiciness teekha tikha mild light oily crispy crunchy tangy salty sweet sour hot".split())
+_WHAT = set("oil salt sugar masala spices mirchi chilli".split())  # these can be real allergies: "no chilli" stays one
+_LESS = {"less", "kam", "low"}
+_MUCH = _LESS | set("mild light too much extra more zyada thoda little bit medium".split())
+_NEVER = set("no not nothing dont cant cannot never without nahi nahin avoid avoiding hate dislike".split())
+_FEEL = _NEVER | {"like", "love", "prefer", "enjoy"}
 
 # Higher rank = stricter. Each level allows a subset of the one below it.
 DIET_RANK = {"nonveg": 0, "eggetarian": 1, "veg": 2, "jain": 3}
@@ -41,32 +56,60 @@ def lookup_allergen(phrase: str) -> tuple[str, ...]:
     return ()
 
 
-def read_allergens(entries) -> tuple[set[str], set[str]]:
-    """Split what people wrote into allergens the data tracks and words it does not.
+def _is_taste(said: list[str], left: list[str], allergic: bool, part_allergic: bool) -> bool:
+    words = set(said)
+    if not set(left) <= _HOW | _WHAT | _MUCH or part_allergic and not words & _LESS or allergic and not words & (_LESS | {"mild"}):
+        return False
+    for i, word in enumerate(said):  # "less chilli" and "mirchi kam" are tastes; "chilli, not too spicy" names an allergy
+        if word in _WHAT and not (i and said[i - 1] in _MUCH - {"too"} or said[i + 1:] in (["kam"], ["zyada"])):
+            return False
+    return bool(words & _WHAT or words & _HOW and words & (_MUCH | _FEEL))
 
-    "peanut allergy", "peanuts, milk" and "मूंगफली" must all block dishes, so every entry is searched for known
-    words. Whatever is left over is never dropped silently: see `untracked` in Rules."""
+
+def _read(entries) -> tuple[set[str], set[str], list[str]]:
+    """Allergens the data tracks, allergies it does not, and tastes that were typed in the wrong box."""
     tracked: set[str] = set()
     untracked: set[str] = set()
+    tastes: list[str] = []
     for entry in entries or []:
-        text = to_latin(str(entry).lower())
+        text = _NO_ALLERGY.sub(" ", re.sub(r"n['’]t\b", "nt", to_latin(str(entry).lower())))
         for part in re.split(r"[,;/&+\n]|\b(?:and|or|aur|ya)\b", text):
             # Only ASCII symbols go: a word in any other script must survive.
             words = re.sub(r"[\x00-\x60\x7b-\x7f\ud800-\udfff]", " ", part).split()
-            left, i = [], 0
+            said, left, i = [], [], 0
             while i < len(words):
                 for size in (3, 2, 1):  # longest first: "peanut butter" is peanut, not dairy
                     if hit := lookup_allergen(" ".join(words[i:i + size])):
                         tracked.update(hit)
                         i += size
+                        while said and said[-1] in _NEVER:  # the "no" of "no peanuts" is used up
+                            said.pop()
                         break
                 else:
+                    said.append(words[i])
                     if words[i] not in _NOISE:
                         left.append(words[i])
                     i += 1
-            if left:
+            if _is_taste(said, left, "allerg" in text, "allerg" in part):
+                taste = re.sub(r"^(?:(?:but|just|only|please|par|lekin|allergy)\s+)+", "", " ".join(said))
+                tastes.append(taste if "too" not in said or set(said) & (_NEVER | _LESS) else f"not {taste}")
+            elif left:
                 untracked.add(" ".join(left)[:40])
-    return tracked, untracked
+    return tracked, untracked, tastes
+
+
+def read_allergens(entries) -> tuple[set[str], set[str]]:
+    """Split what people wrote into allergens the data tracks and words it does not.
+
+    "peanut allergy", "peanuts, milk" and "मूंगफली" must all block dishes, so every entry is searched for known
+    words. Whatever is left over is never dropped silently: see `untracked` in Rules. Read free text only once:
+    "allergic to extra masala" is stored as "extra masala", which on its own would look like a taste."""
+    return _read(entries)[:2]
+
+
+def tastes_in(entries) -> list[str]:
+    """The entries that are really tastes: "not allergy but not too spicy" -> "not too spicy"."""
+    return _read(entries)[2]
 
 
 def normalise_diet(diet: str) -> str:

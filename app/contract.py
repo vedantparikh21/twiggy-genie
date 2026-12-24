@@ -30,8 +30,9 @@ def void_confirmations(s, user) -> None:
 
 def rules_for(user, cart: Cart) -> Rules:
     said = cart.rules
-    profile = Rules(user.diet, frozenset(user.allergens), frozenset(user.untracked_allergens or []))
-    return profile.tighten(said.get("diet"), [*said.get("allergens", []), *said.get("untracked", [])])
+    return Rules(diet=stricter_diet(user.diet, said.get("diet")),
+                 allergens=frozenset([*user.allergens, *said.get("allergens", [])]),
+                 untracked=frozenset([*(user.untracked_allergens or []), *said.get("untracked", [])]))
 
 
 def pin(cart: Cart, *, diet=None, allergens=(), max_total=None, max_eta_minutes=None,

@@ -215,8 +215,9 @@ def read(text: str) -> Wish:
         wish.diet = "eggetarian"  # the mildest diet without meat; the assistant can still choose stricter food
     wish.allergens = sorted(allergens)
 
-    if re.search(r"\b(?:less|not (?:too |so |very |much )?|non|kam|no|nothing(?: too| very)?)[\s-]*(?:spicy|spice|teekha|mirchi)\b|\bmild\b"
-                 r"|(?:n't|\bdont|\bnot) (?:want|like|eat|make|need|have|send|give)(?: (?:me|it|them|that|this|anything|something|any|too|very|so)){0,3} (?:spicy|spice)\b"
+    if re.search(r"\b(?:less|not (?:too |so |very |much |too much )?|non|kam|no|nothing(?: too| very)?|avoid(?:ing)?|hate|dislike|not a fan of)[\s-]*(?:spicy|spice|teekha|mirchi)\b|\bmild\b"
+                 r"|\b(?:spicy|teekha|tikha|mirchi) (?:thoda )?kam\b"
+                 r"|(?:n't|\bdont|\bcant|\bnot) (?:want|like|eat|make|need|have|send|give)(?: (?:me|it|them|that|this|anything|something|any|too|very|so)){0,3} (?:spicy|spice)\b"
                  r"|\b(?:spicy|teekha|tikha|mirchi) (?:(?:bilkul|khana|bhi|zyada) )?(?:nahi|nahin|mat)\b", t):
         wish.max_spice = 2
     elif re.search(r"\b(?:spicy|teekha|tikha|chatpata|mirchi)\b", t):
