@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, ForeignKey, String, create_engine, func, select
+from sqlalchemy import JSON, ForeignKey, String, create_engine, func, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .config import DATABASE_URL
@@ -115,10 +115,12 @@ class Order(Base):
 
 def init_db() -> None:
     """Create tables and load the dataset the first time."""
-    Base.metadata.create_all(engine)
-    with Session.begin() as s:
-        if s.scalar(select(func.count()).select_from(Restaurant)):
+    with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":  # two instances starting together take turns
+            conn.execute(text("SELECT pg_advisory_xact_lock(20261226)"))
+        Base.metadata.create_all(conn)
+        if conn.scalar(select(func.count()).select_from(Restaurant)):
             return
         for model, filename in ((Restaurant, "restaurants.json"), (Dish, "dishes.json")):
-            rows = json.loads((DATA_DIR / filename).read_text())
-            s.execute(model.__table__.insert(), rows)
+            rows = json.loads((DATA_DIR / filename).read_text(encoding="utf-8"))
+            conn.execute(model.__table__.insert(), rows)
