@@ -178,6 +178,24 @@ def test_a_reminder_never_counts_as_a_yes(chat, monkeypatch):
     assert '"type": "order"' in chat.say("yes")  # the receipt was still there
 
 
+def test_a_ping_quotes_the_dish_that_an_order_would_pick(monkeypatch):
+    at(monkeypatch, 12)
+    for taste in ("", "not too spicy", "spicy"):
+        user = person(city="Mumbai", taste=taste)
+        ping = reminders.look(user, "khichdi")
+        found = search.search(user, query=f"{ping['name']} from {ping['restaurant']}").results[0]  # what "Order it" sends
+        assert (found.name, found.dishes[0].name, found.dishes[0].price) == (ping["restaurant"], ping["name"], ping["price"])
+
+
+def test_moving_to_another_city_empties_the_cart_but_keeps_allergies(chat, monkeypatch):
+    at(monkeypatch, 12)
+    chat.say("idli sambar, no peanuts")
+    assert chat.get("/api/cart").json()["lines"]
+    chat.put("/api/profile", json={"diet": "veg", "city": "Pune"})
+    cart = chat.get("/api/cart").json()
+    assert cart["lines"] == [] and cart["applied_rules"]["excluded_allergens"] == ["peanut"]
+
+
 def test_cancelling_one_reminder_leaves_the_other(chat):
     chat.say("remind me when khichdi is available")
     chat.say("remind me when idli is available")

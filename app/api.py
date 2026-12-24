@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import accounts, auth, config, orders, schemas, search
+from . import accounts, auth, config, contract, orders, schemas, search
 from .db import Session, User
 
 router = APIRouter(prefix="/api")
@@ -148,7 +148,10 @@ def get_profile(user: User = Depends(current_user)):
 
 @router.put("/profile")
 def put_profile(body: accounts.Profile, user: User = Depends(logged_in_user)):
-    return _profile(accounts.update_profile(user.id, body))
+    saved = accounts.update_profile(user.id, body)
+    if saved.city != user.city:  # nothing in the old cart can be delivered here
+        contract.clear_cart(saved, keep_allergies=True)
+    return _profile(saved)
 
 
 @router.post("/mcp-token", dependencies=[limit(10)])

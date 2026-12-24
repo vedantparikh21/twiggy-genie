@@ -73,6 +73,8 @@ def look(user, dish: str) -> dict:
     if not safe:
         return {"state": "unsafe", "why": "; ".join(sorted({x for _, d in found for x in blocked_reasons(d, rules)}))}
     if ready := [(r, d) for r, d in safe if geo.open_now(r, user)]:
+        if hits := search.search(user, query=dish, limit=1).results:  # the one an order would pick: a dish has many prices
+            return {"state": "open", "restaurant": hits[0].name, "name": hits[0].dishes[0].name, "price": hits[0].dishes[0].price}
         r, d = max(ready, key=lambda x: (x[1].rating, -x[1].price))
         return {"state": "open", "restaurant": r.name, "name": d.name, "price": d.price}
     later = [(geo.minutes_until_open(r, user), r) for r, _ in safe if r.is_open]
@@ -127,7 +129,7 @@ def check(user) -> dict:
     for x in mine:
         now = look(user, x.dish)
         if now["state"] == "open":
-            ready.append({"dish": x.dish, "text": f"{now['name']} is available now at {now['restaurant']}, Rs {now['price']}."})
+            ready.append({"dish": x.dish, "order": f"{now['name']} from {now['restaurant']}", "text": f"{now['name']} is available now at {now['restaurant']}, Rs {now['price']}."})
             stop(user, x.id)
         else:
             waiting.append({"id": x.id, "dish": x.dish, "opens": now.get("opens")})

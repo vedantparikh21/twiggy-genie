@@ -253,7 +253,7 @@ async function checkReminders() {
 function showReminders({ ready, waiting, check_again_in }) {
   ready.forEach((r) => {
     const text = "🔔 " + r.text.replaceAll("Rs ", "₹");
-    note(text).append(el("br"), el("button", { className: "link", textContent: "Order it", onclick: () => send(r.dish) }));
+    note(text).append(el("br"), el("button", { className: "link", textContent: "Order it", onclick: () => send(r.order) }));
     if (window.Notification?.permission === "granted") try { new Notification("Twiggy Genie", { body: text }); } catch (e) { /* some phones refuse */ }
   });
   $("reminders").hidden = !waiting.length;
