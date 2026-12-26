@@ -211,7 +211,8 @@ def test_remove_this_and_get_that_from_another_kitchen(genie):  # noqa: F811
 
 
 def test_no_yes_is_asked_for_an_empty_cart(genie):  # noqa: F811
-    assert "Your cart is empty" in said(genie("I feel like eating", "Our best is Masala Dosa. Order karne ke liye haan boliye."))
+    events = genie("I feel like eating", "Our best is Masala Dosa. Order karne ke liye haan boliye.")
+    assert "Your cart is empty" in said(events) and "Masala Dosa" in cards(events)[0]["name"]  # one tap away
 
 
 @pytest.mark.parametrize("text,answer", [("hi", "Hello! Tell me what you crave. Then just say yes to order."), ("thank you", "I picked the dosa because it is top rated. Enjoy!")])

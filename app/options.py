@@ -211,10 +211,10 @@ def found(user, dish_ids: list[str]) -> list[dict]:
     return _cards(user, [catalog().dishes[i] for i in dish_ids], 3, 3)
 
 
-def instead(user, text: str, proposed: list[str]) -> list[dict]:
-    """The dish asked for is not to be had: what Genie would pick, then what shares a word with the wish."""
+def instead(user, text: str, proposed: list[str], said: str = "") -> list[dict]:
+    """The dish asked for is not to be had: what Genie would pick or named, then what shares a word with the wish."""
     words = search._words(basic.wanted_words(text))
-    near = sorted(_open_dishes(user, count=plates(text)), key=lambda d: (d.id not in proposed, -len(words & search._have(d.id))))
+    near = sorted(_open_dishes(user, count=plates(text)), key=lambda d: (d.id not in proposed, _base(d.name).lower() not in said.lower(), -len(words & search._have(d.id))))
     return _cards(user, near, 3, 2)
 
 

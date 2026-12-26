@@ -287,6 +287,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     accepts = text.strip().lower() == BRING or offer and pending.get("typed_yes", True) and wish.is_yes(text)
     replaces, swap, cards = (pending or {}).get("replaces"), None, []
     pending = None if offer else pending
+    nothing_added = False  # did Genie claim a pick that is not in the cart?
     typed_yes = True  # may a bare "yes" answer this turn? Decided before any fixed hint is added
     reminder = wanted = ""
     said, usage = "", {"model": "rules", "tokens_in": 0, "tokens_out": 0, "llm_calls": 0}
@@ -387,6 +388,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                         elif not turn.preview and not turn.cancelled and "?" not in said \
                                 and (turn.refused and wish.claims_a_pick(said) or (turn.refused or basic.dish_words(said)) and wish.invites_an_order(said)) \
                                 and not (await run_in_threadpool(orders.view_cart, user)).lines:  # "I've added it, say yes", but it was refused
+                            nothing_added = True
                             fix = "I could not add that, so your cart is empty." if turn.refused else "Your cart is empty, so there is nothing to order yet."
                             fix = f" (To be clear: {fix}{' ' + turn.missing if turn.missing else ''})"
                             said += fix
@@ -418,8 +420,8 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                 if said:
                     yield {"type": "text", "delta": said}
 
-    if turn.proposed:
-        cards = await run_in_threadpool(options.instead, user, wanted, turn.proposed)
+    if turn.proposed or nothing_added:
+        cards = await run_in_threadpool(options.instead, user, wanted, turn.proposed, said)
     elif turn.found and not (cards or turn.changed or turn.preview or turn.cancelled):  # talked about dishes, added none
         yield {"type": "options", "groups": await run_in_threadpool(options.found, user, turn.found), "quantity": options.plates(wanted)}
     if cards:
