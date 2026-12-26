@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DishOut(BaseModel):
@@ -42,6 +42,7 @@ class AppliedRules(BaseModel):
 
 
 class SearchOut(BaseModel):
+    city: str = Field(description="The user's city now. Everything here is in this city; it may differ from earlier in the chat.")
     results: list[RestaurantHit]
     applied_rules: AppliedRules
     notes: list[str]
@@ -57,6 +58,7 @@ class BlockedDish(BaseModel):
 class MenuOut(BaseModel):
     restaurant_id: str
     name: str
+    city: str
     cuisine: str
     open_now: bool
     applied_rules: AppliedRules

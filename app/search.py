@@ -195,7 +195,7 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
             notes.append(f"There is no restaurant with that name in {user.city}. "
                          + (f"Similar names here: {nearby}. " if nearby else "")
                          + "Which place or dish would the user like instead?")
-            return schemas.SearchOut(results=[], applied_rules=contract, notes=notes, nearest=[])
+            return schemas.SearchOut(city=user.city, results=[], applied_rules=contract, notes=notes, nearest=[])
     skip, rest = _unwanted(query)
     avoid = _words(" ".join(read.allergens))
     parts, ignored = _wanted(rest, avoid)
@@ -222,7 +222,7 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
     if re.search(r"[^\W\d_a-z]", query):
         notes.append("Part of the request was not understood. Send dish names in English letters.")
         if not (parts or read.clauses() or cuisine or read.min_spice or read.max_spice):
-            return schemas.SearchOut(results=[], applied_rules=contract, notes=notes, nearest=[])
+            return schemas.SearchOut(city=user.city, results=[], applied_rules=contract, notes=notes, nearest=[])
     if unpinned:
         notes.append("Price and time filters applied to this search only. If they are the user's limits for "
                      "the order, pass them to preview_order.")
@@ -325,7 +325,7 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
             notes.append("Limits said earlier for this order still apply. If the user has moved on to a different order, "
                          "search again with start_new_order=true.")
         nearest = _nearest(pool, parts or None, cuisine, max_price, max_eta_minutes, min_spice, max_spice)
-    return schemas.SearchOut(results=hits, applied_rules=contract, notes=notes, nearest=nearest)
+    return schemas.SearchOut(city=user.city, results=hits, applied_rules=contract, notes=notes, nearest=nearest)
 
 
 def _nearest(pool, query, cuisine, max_price, max_eta, min_spice, max_spice):
@@ -366,7 +366,7 @@ def menu(user, restaurant_id: str) -> schemas.MenuOut | None:
         else:
             dishes.append(dish_out(d, r, user))
     return schemas.MenuOut(
-        restaurant_id=r.id, name=r.name, cuisine=r.cuisine,
+        restaurant_id=r.id, name=r.name, city=r.city, cuisine=r.cuisine,
         open_now=geo.open_now(r, user) and r.city == user.city,
         applied_rules=describe(rules, said), dishes=dishes, blocked=blocked,
     )

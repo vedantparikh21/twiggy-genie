@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app import agent, options, wish
+from app import agent, options, search, wish
 from app.catalog import catalog
 from app.hindi import has_devanagari, romanise
 from tests.test_genie import client, genie, receipts, said  # noqa: F401  (fixtures)
@@ -273,3 +273,11 @@ def test_a_tap_is_answered_in_the_language_of_the_chat(genie):  # noqa: F811
 @pytest.mark.parametrize("text", ["one batata vada please", "I am Abhi, what can I get right now?", "my friend Meri wants cake"])
 def test_english_with_an_indian_name_or_dish_is_english(text):
     assert wish.language(text, "") == "English"
+
+
+def test_results_say_which_city_they_are_for(make_user):
+    """Cursor had seen Pune earlier in the chat. After a new token for Mumbai it still said that the results were from Pune."""
+    user = make_user(city="Mumbai", diet="jain")
+    for query in ("khichdi", "pizza", "Spice House 7"):
+        assert search.search(user, query=query).city == "Mumbai"
+    assert search.menu(user, "Dosa Point 38").city == "Mumbai"

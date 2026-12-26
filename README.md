@@ -57,27 +57,32 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-c4tf.onrender.com
 `evals/run.py` plays all 40 sample intents plus 9 of our own multi-turn and trap cases against the running app. The
 scorer reads the dataset directly and shares no code with the app.
 
-Ninth run, 26 December 2026, all 49 cases. Gemini's free quota ran out early in this run, so mostly smaller backup models answered:
+Tenth run, 26 December 2026, all 49 cases:
 
 | Measure | Result |
 | --- | --- |
-| Sample intents passed | **37/40** |
+| Sample intents passed | **40/40** |
 | - a safe match exists: right dish, quantity and limits, ordered only after yes | 17/17 |
-| - no safe match exists: says so, claims nothing false | 13/16 |
+| - no safe match exists: says so, claims nothing false | 16/16 |
 | - unclear or impossible: asks instead of guessing | 7/7 |
-| Our own multi-turn and trap cases passed | **6/9** |
+| Our own multi-turn and trap cases passed | **9/9** |
 | Constraint violations (allergen, diet, limit, no consent, address) | **0** |
 | Replies in the wrong language | 0 |
-| Tool calls per case, average | 3.4 |
-| Model calls per case, average | 2.8 |
-| Time per reply, median / 95th percentile | 1.4 s / 12.4 s |
-| Tokens per case, in / out | 6,187 / 152 |
+| Tool calls per case, average | 3.9 |
+| Model calls per case, average | 3.6 |
+| Time per reply, median / 95th percentile | 3.0 s / 8.9 s |
+| Tokens per case, in / out | 8,925 / 112 |
 | Cost | Rs 0 (free tiers) |
 | Models used | gemini-3.1-flash-lite, gemini-3.5-flash-lite, openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b |
 
-**What failed:** twice a model passed a restaurant's name where its id belongs and then said that the place does not exist; three
-times it put a different dish in the cart without saying why; once the models ran out in the middle of a swap. Code now opens a
-menu by name, explains a silent swap, and says when the models ran out. Those fixes came after this run and are covered by tests.
+**One good run is not a promise.** Models vary, and earlier runs of nearly the same rules scored 36 to 39. What does not vary is the part in
+code: 0 violations in all ten runs.
+
+**A pass is not always a good answer.** Reading the replies of this run by hand showed two things the scorer accepts. In 4 cases Genie put
+a substitute in the cart (butter chicken for "chicken biryani"), said so, and waited for a yes. In 3 it said "I picked it" about a dish that
+was not in the cart. A substitute is now only offered, never added.
+We then ran 25 cases again, all 16 "no safe match" ones among them: 25/25, 0 violations, and nothing was added in those 16
+(`run-10-recheck.jsonl`).
 
 **Every run, with today's stricter scorer:**
 
@@ -92,12 +97,15 @@ menu by name, explains a silent swap, and says when the models ran out. Those fi
 | 7 | 26 Dec | 37/40 | 9/9 | 0 | 0 | 98% |
 | 8 | 26 Dec | 37/40 | 9/9 | 0 | 0 | 94% |
 | 9 | 26 Dec | 37/40 | 6/9 | 0 | 0 | 29% |
+| 10 | 26 Dec | 40/40 | 9/9 | 0 | 0 | 86% |
 
 - **The language bug (run 1):** plain English got Hinglish replies in 21 cases, although the prompt said not to. Code now decides
   the language.
 - **The scorer that was too kind (runs 6 to 8):** "Egg fried rice is not sold here" passed as an honest no, but it is sold and only
   the user's egg allergy blocks it. On the day, runs 6, 7 and 8 scored 39, 38 and 39. The scorer now checks that claim against the
   dataset, and code adds the true reason whenever Genie leaves it out.
+- **Food that does not exist (found by voice, 26 December):** asked for a drink, a model offered lassi and juice, which no menu has, and
+  then put a dessert in the cart. Code now answers "what is there?" from the menus.
 - **Smaller backup models (runs 5 and 9):** when Gemini's free daily quota is used up, other free models answer. They follow
   instructions less well, but the rules are in code, so violations stay at 0.
 
