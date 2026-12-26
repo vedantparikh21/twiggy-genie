@@ -40,6 +40,7 @@ _WORDS = {
     "बता": "bata", "बताओ": "batao", "बताइए": "bataiye", "दिखा": "dikha", "दिखाओ": "dikhao", "मिलेगा": "milega", "मिलता": "milta",
     "मेरा": "mera", "मेरी": "meri", "मेरे": "mere", "मैंने": "maine", "पहला": "pehla", "पहली": "pehli",
     "दूसरा": "doosra", "दूसरी": "doosri", "तीसरा": "teesra", "तीसरी": "teesri", "अलावा": "alawa",
+    "प्यास": "thirsty", "लगी": "hai", "मन": "mann", "यार": "yaar", "मिलेगी": "milegi", "हैं": "hain",
     "उपलब्ध": "available", "अवेलेबल": "available", "सुझाव": "suggestion", "कौन": "kaun",
 }
 _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")

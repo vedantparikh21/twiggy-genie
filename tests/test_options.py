@@ -21,7 +21,8 @@ def cards(events):
     "han mil jao abhi Kuchh Peene Ka ichcha To Hai To Kuchh Kuchh Bhi aapki taraf se koi preference Bata dijiye",
     "यार मेरा कोई बॉयफ्रेंड नहीं है मुझे कुछ आप ही कुछ आईडिया बता दो", "क्या क्या मिलेगा", "मुझे कुछ पीने का मन है", "a cold coffee please", "options in south indian?",
     "a masala chai please", "मसाला चाय", "gulab ka sharbat", "a chocolate shake please", "fruit juice", "butter milk please", "एक पानी", "mujhe pizza chahiye", "a paneer pizza please",
-    "any veg options?", "3 options please", "koi doosra option hai?", "मुझे पिज्जा चाहिए", "मुझे एक कोक चाहिए", "ek burger lao na"])
+    "any veg options?", "3 options please", "koi doosra option hai?", "मुझे पिज्जा चाहिए", "मुझे एक कोक चाहिए", "ek burger lao na",
+    "mujhe kuch peene ka mann hai, kya options hai", "मुझे प्यास लगी है, जूस मिलेगा?", "I am thirsty, do you have any juice?"])
 def test_what_is_there_is_answered_from_the_menus(genie, text):  # noqa: F811
     events = genie(text)
     shown = cards(events)

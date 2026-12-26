@@ -34,6 +34,8 @@ _NOT = re.compile(r"\b(?:forget|leave|skip|chhodo|no|not|nahi|nahin|mat|without|
 _MEAL = re.compile(r"\b(?:lunch|dinner|breakfast|meal|food|khana|nashta|snacks?)\b")
 # How food should be, not what it is: a search for one of these finds no dish name, and that is no refusal.
 _KIND_OF_FOOD = set("high protein comfort halka halki light heavy filling homely tasty fresh simple warm quick hearty nashta naashta snack".split())
+# Words beside an unsold food that ask for nothing more: "kuch peene ka mann hai, kya options hai?"
+_ASKING = search._words("hungry thirsty cup glass bottle option idea menu choice preference mann ichcha milega milta milti milegi yaar chalega sorry actually kya koi kuchh bata batao dikhao") | {"available"}
 _ANYTHING = re.compile(r"\b(?:whatever|anything|closest|nearest|similar|kuch bhi|koi bhi|up to you|you choose|surprise me)\b")
 _PARTS = re.compile(r"\b(?:or|and|with|plus|aur|ya|ek|a|an|one|two|three|\d+)\b|[,&+;.!?]")
 
@@ -172,7 +174,7 @@ def answer(user, text: str, wished: wish.Wish, language: str, before: str = "") 
     food, kind, rest = unsold(left)
     taste = wish.read(rest)
     # Code says "not sold here" only if that is all they asked for. One word it does not know, and Genie reads the message.
-    gone = food and not (search._words(rest) - {"hungry", "thirsty", "cup", "glas", "bottle"} or has_devanagari(rest) or basic.cuisine_in(rest)
+    gone = food and not (search._words(rest) - _ASKING or has_devanagari(rest) or basic.cuisine_in(rest)
                          or taste.min_spice or taste.max_spice or _MEAL.search(rest) or _NOT.search(left) or wish.sets_quantity(t))
     skip, rest = search._unwanted(rest)  # "paneer nahi, aur kya hai?"
     words, cuisine = search._words(basic.wanted_words(rest)), basic.cuisine_in(rest)

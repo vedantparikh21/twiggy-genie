@@ -517,6 +517,12 @@ def _language(chat: dict, text: str) -> str:
     return wish.language(text, next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), ""))
 
 
+def _tapped(chat: dict) -> tuple[str, str, str]:
+    """What to say after a tap, in the language Genie last used."""
+    before = next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "assistant"), "")
+    return options.TAPPED[wish.language(before, "").split()[0]]
+
+
 async def _pick(turn: Turn, user, chat: dict, dish_id: str, quantity: int) -> tuple[str, str, dict | None]:
     """A tap on a dish card: (what the user said by tapping, the answer, what a "yes" would do next)."""
     dish = catalog().dishes.get(dish_id)
@@ -524,8 +530,7 @@ async def _pick(turn: Turn, user, chat: dict, dish_id: str, quantity: int) -> tu
     if not dish or place.city != user.city:
         return "That dish", "That dish is not on a menu in your city. What are you hungry for?", None
     asked = f"{str(quantity) + ' x ' if quantity > 1 else ''}{dish.name} from {place.name}"
-    before = next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "assistant"), "")
-    added, question, button = options.TAPPED[wish.language(before, "").split()[0]]
+    added, question, button = _tapped(chat)
     cart = await run_in_threadpool(orders.view_cart, user)
     if cart.lines and cart.restaurant_id != place.id:
         return asked, question.format(dish=dish.name, place=place.name, other=cart.restaurant_name), {
@@ -550,7 +555,10 @@ async def _bring(turn: Turn, offer: list[dict], replaces: bool = False) -> str:
             return f"I could not do that: {basic._plain(data)}"
     if not offer:
         return "That offer is no longer current. What are you hungry for?"
-    return basic.verdict(*await turn.call("preview_order"), "It is in your cart")
+    ok, data = await turn.call("preview_order")
+    if replaces and ok and data["status"] == "ready":
+        return _tapped(turn.chat)[0].format(dish=data["cart"]["lines"][0]["name"])
+    return basic.verdict(ok, data, "It is in your cart")
 
 
 async def _consent(turn: Turn, user, pending: dict) -> str:
