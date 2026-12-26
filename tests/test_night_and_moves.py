@@ -85,6 +85,13 @@ def test_a_new_city_offers_the_same_dish_and_asks_first(chat):
     assert "Pune" in chat.get("/api/orders").json()[0]["delivery_address"]
 
 
+def test_the_wish_survives_two_moves(chat):
+    chat.say("two vada pav"), chat.move("Pune")
+    assert "2 x Vada Pav" in chat.move("Delhi")["moved"]["text"]
+    chat.say("yes")
+    assert [(city_of(x["dish_id"]), x["quantity"]) for x in chat.cart()["lines"]] == [("Delhi", 2)]
+
+
 def test_something_similar_is_called_similar(chat):
     chat.say("paneer biryani")
     text = chat.move("Delhi")["moved"]["text"]

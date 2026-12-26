@@ -83,6 +83,7 @@ def moved(before, after, cart) -> dict:
     """Called after the profile is saved. `cart` is what was in it before. Placed orders are left alone: they are
     cooking for the address they were ordered to, and only the user may cancel them."""
     contract.leave_cart(after)
+    chat = agent.load_chat(after)
     dishes = catalog().dishes
     running = [o for o in orders.list_orders(after) if o.status not in ("DELIVERED", "CANCELLED")
                and catalog().restaurants[dishes[o.lines[0].dish_id].restaurant_id].city != after.city]
@@ -90,9 +91,10 @@ def moved(before, after, cart) -> dict:
     if wanted:
         text.append(f"Your {before.city} cart could not make the trip.")
     for o in running:
-        text.append(f"Your order from {o.restaurant_name} is still going to {o.delivery_address}."
+        text.append(f"Your order from {o.restaurant_name} is still going to {o.delivery_address.removesuffix(' (default)')}."
                     + (" Cancel it below if you no longer need it." if o.status != "OUT_FOR_DELIVERY" else ""))
-    wanted = wanted or [(dishes[x.dish_id], x.quantity) for o in running[:1] for x in o.lines]
+    unanswered = (chat["pending"] or {}).get("offer") or []  # moved twice in a row: the wish is still the same
+    wanted = wanted or [(dishes[x["dish_id"]], x["quantity"]) for x in unanswered] or [(dishes[x.dish_id], x.quantity) for o in running[:1] for x in o.lines]
     if before.address and not after.address:
         text.append(f"I will deliver to the city centre until you add your {after.city} address in your profile.")
     if gone := _drop_reminders(after):
@@ -101,7 +103,6 @@ def moved(before, after, cart) -> dict:
     if wanted:
         said, offer = _offer(after, wanted)
         text.append(said)
-    chat = agent.load_chat(after)
     chat["messages"] = [*chat["messages"], {"role": "assistant", "content": " ".join(text)}]
     chat["shown"], chat["pending"] = [], {"offer": offer} if offer else None  # an old receipt must not stay armed
     agent.save_chat(after, chat)

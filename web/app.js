@@ -324,7 +324,7 @@ function welcomeTo({ text, offer, can_cancel }) {  // a new city: the old cart s
     e.target.remove();
     try { await api(`/orders/${o.order_id}/cancel`, "POST"); note(`Your order from ${o.restaurant_name} is cancelled.`); } catch (x) { note(x.message); }
   } })));
-  if (row.children.length) box.append(row);
+  if (row.children.length) { box.append(row); scroll(); }
 }
 
 function greet() {
