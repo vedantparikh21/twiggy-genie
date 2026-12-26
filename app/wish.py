@@ -338,6 +338,13 @@ def claims_a_pick(said: str) -> bool:
                      r"|\b(?:add|pick|select|choose) kar (?:di|liy|li)\w*|\bchun[aei]? (?:hai|liya|li)\b", _clean(said)) is not None
 
 
+def says_not_sold(said: str) -> bool:
+    """"Egg fried rice is not sold here." A claim about the menus, which the caller checks."""
+    return re.search(r"(?:\bnot|n't) (?:\w+ ){0,3}(?:sold|menus?)\b|\boff the menu\b"
+                     r"|\bno (?:\w+ ){0,3}(?:sells?|makes?|serves?)\b"
+                     r"|\bmenu (?:mein|me|par|pe) nahi|\bnahi (?:\w+ )?(?:milt[aei]|bikt[aei]|bant[aei])\b", _clean(said)) is not None
+
+
 def sets_quantity(text: str) -> bool:
     """"Make it two" means two in all. "Two more" means two on top."""
     t = _clean(text)

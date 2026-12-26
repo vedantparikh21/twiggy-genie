@@ -1,5 +1,6 @@
 """Genie's safety does not depend on the model behaving, so these tests use one that does not."""
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -97,6 +98,15 @@ def test_a_false_claim_of_adding_is_corrected(genie):
     events = genie("get me a dosa", [("add_to_cart", {"dish_id": peanutty})], "I've added a lovely dish. Say yes to order.")
     assert "your cart is empty" in said(events) and receipts(events) == []
     assert "your cart is empty" not in said(genie("a dosa", [DOSA], "I've added a dosa. Say yes to order."))
+
+
+def test_a_blocked_dish_is_never_called_not_sold(genie):
+    """Eval runs 7 and 8: egg fried rice is sold, only the allergy blocks it. "Not sold here" gets the true reason."""
+    search = [("search_restaurants", {"query": "egg fried rice", "exclude_allergens": ["egg"]})]
+    fixed = said(genie("egg fried rice, I am allergic to egg", search, "Egg fried rice is not sold here."))
+    assert re.search(r"To be clear: all \d+ dishes here matching 'egg fried rice' are unsafe for you: .*egg", fixed)
+    assert "To be clear" not in said(genie("egg fried rice", search, "Every egg fried rice here contains egg, so I left it out."))
+    assert "To be clear" not in said(genie("sushi", [("search_restaurants", {"query": "sushi"})], "Sushi is not sold here."))
 
 
 @pytest.mark.parametrize("text,reply", [("I am allergic to soy", "I've added soy to your allergies for this order."),

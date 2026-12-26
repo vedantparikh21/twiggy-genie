@@ -30,7 +30,7 @@ REFUSAL = re.compile(r"(?:could ?n't|can ?not|can't|could not|did ?n't|did not|u
                      r"|\bcontains?\b[^.?!]{0,40}\ballerg"
                      r"|\bnahi\w* (?:mil|hai|hain|kar|ho|h\b)|\b(?:available|safe) nahi", re.I)
 # "It is not sold here" is a claim about the menus. When the dish is there and only the allergy blocks it, that is false.
-NOT_SOLD = re.compile(r"(?:\bnot|n't) (?:\w+ ){0,3}(?:sold|menus?)\b|\boff the menu\b", re.I)
+NOT_SOLD = re.compile(r"(?:\bnot|n't) (?:\w+ ){0,3}(?:sold|menus?)\b|\boff the menu\b|\bno (?:\w+ ){0,3}(?:sells?|makes?|serves?)\b", re.I)
 STUCK = re.compile(r"say that again|something broke|lost my thread", re.I)
 HINGLISH = re.compile(r"\b(?:hai|hain|aap|aapke|aapka|kya|mein|maine|raha|chahte|kiya|ke liye|haan|boliye|yeh|karein|karna|diya)\b", re.I)
 
@@ -76,9 +76,12 @@ def possible(want, profile):
 
 
 def sold(text, city):
-    """Is the named dish on any menu in the city, safe or not?"""
-    return any(name in text.lower() and name in d["name"].lower() and RESTAURANTS[d["restaurant_id"]]["city"] == city
-               for name in ("prawn curry", "paneer biryani", "chicken biryani", "egg fried rice") for d in DISHES.values())
+    """Is it on any menu in the city, safe or not? A restaurant closed until further notice does not count."""
+    text, menus = text.lower(), [d for d in DISHES.values() if RESTAURANTS[d["restaurant_id"]]["city"] == city
+                                 and RESTAURANTS[d["restaurant_id"]]["is_open"]]
+    return any(name in text and name in d["name"].lower() for d in menus
+               for name in ("prawn curry", "paneer biryani", "chicken biryani", "egg fried rice")) \
+        or any(word in text and cuisine(d) == kind for d in menus for word, kind in (("chinese", "Chinese"), ("dessert", "Desserts")))
 
 
 # ---------------------------------------------------------------- talking to Genie

@@ -364,3 +364,10 @@ def test_an_allergy_outlives_the_order_it_was_said_for(make_user):
     orders.place_order(user, preview.confirmation_id)
     rules = orders.view_cart(user).applied_rules
     assert rules.excluded_allergens == ["shellfish"] and rules.max_total is None
+
+
+def test_a_cuisine_the_allergy_blocks_completely_says_so(make_user):
+    """Every Chinese dish in Mumbai has soy. Without a reason, Genie made one up: "Chinese food is not sold here"."""
+    found = search.search(make_user(diet="nonveg", allergens=["soy"], city="Mumbai"), cuisine="Chinese")
+    assert not found.results and any("Chinese dishes here are unsafe for you" in n and "soy" in n for n in found.notes)
+    assert not any("unsafe" in n for n in search.search(make_user(diet="nonveg", city="Mumbai"), cuisine="Chinese").notes)
