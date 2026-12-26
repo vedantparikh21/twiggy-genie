@@ -105,8 +105,24 @@ def test_a_blocked_dish_is_never_called_not_sold(genie):
     search = [("search_restaurants", {"query": "egg fried rice", "exclude_allergens": ["egg"]})]
     fixed = said(genie("egg fried rice, I am allergic to egg", search, "Egg fried rice is not sold here."))
     assert re.search(r"To be clear: all \d+ dishes here matching 'egg fried rice' are unsafe for you: .*egg", fixed)
+    for claim in ("No kitchen in the city makes egg fried rice.", "We don't have egg fried rice.", "Egg fried rice yahan nahi milega.", "I would pick a dosa."):
+        assert "unsafe for you" in said(genie("egg fried rice", search, claim))
     assert "To be clear" not in said(genie("egg fried rice", search, "Every egg fried rice here contains egg, so I left it out."))
     assert "To be clear" not in said(genie("sushi", [("search_restaurants", {"query": "sushi"})], "Sushi is not sold here."))
+
+
+def test_two_dishes_and_only_one_is_blocked(genie):
+    search = [("search_restaurants", {"query": "egg fried rice and masala dosa", "exclude_allergens": ["egg"]})]
+    fixed = said(genie("egg fried rice and masala dosa, I am allergic to egg", search, "Egg fried rice is not sold here."))
+    assert "matching 'egg fried rice' are unsafe" in fixed and "'masala dosa'" not in fixed
+
+
+def test_a_menu_with_nothing_safe_on_it(genie):
+    """Every dish at Dragon Hub 67 has soy. Opening that menu used to break the whole turn."""
+    place = next(r for r in catalog().restaurants.values() if r.city == "Bengaluru" and r.is_open
+                 and all("soy" in d.allergens for d in catalog().menus[r.id]))
+    fixed = said(genie(f"I am allergic to soy. What does {place.name} have?", [("get_menu", {"restaurant_id": place.id})], "Nothing much today."))
+    assert f"dishes at {place.name} are unsafe for you" in fixed and "Something broke" not in fixed
 
 
 @pytest.mark.parametrize("text,reply", [("I am allergic to soy", "I've added soy to your allergies for this order."),

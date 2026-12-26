@@ -341,8 +341,13 @@ def claims_a_pick(said: str) -> bool:
 def says_not_sold(said: str) -> bool:
     """"Egg fried rice is not sold here." A claim about the menus, which the caller checks."""
     return re.search(r"(?:\bnot|n't) (?:\w+ ){0,3}(?:sold|menus?)\b|\boff the menu\b"
-                     r"|\bno (?:\w+ ){0,3}(?:sells?|makes?|serves?)\b"
-                     r"|\bmenu (?:mein|me|par|pe) nahi|\bnahi (?:\w+ )?(?:milt[aei]|bikt[aei]|bant[aei])\b", _clean(said)) is not None
+                     r"|\bno (?:\w+ ){0,5}(?:sells?|makes?|serves?)\b(?![^.!?]*\b(?:without|safe|free)\b)", _clean(said)) is not None
+
+
+def gives_the_reason(said: str) -> bool:
+    """Does Genie say that an allergy or the diet is why? If this misses a wording, the user reads the reason twice, never not at all."""
+    return re.search(r"\bcontain|\ballerg|\bunsafe\b|\b(?:not|n't|isn't) (?:\w+ )?safe\b|\bdiet|\bnon[ -]?veg|\bnot (?:\w+ )?(?:veg|jain)|\bwithout\b|\bfree\b"
+                     r"|\bmein (?:\w+ ){1,2}hai\b|एलर्जी", _clean(said)) is not None
 
 
 def sets_quantity(text: str) -> bool:

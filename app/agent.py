@@ -54,7 +54,7 @@ How to order:
 - "Taste" is a preference, never an allergy: pick to suit it, and never warn about it. What they ask for now comes first.
 - Offer only dishes and cuisines that a tool result shows. If you have not seen one here, do not name it.
 - If a note says no restaurant in the city has a match, say kindly and with a light touch of humour, in one sentence, that no kitchen in the city makes it, then name the closest dish we do have. Never say it is resting, asleep, off today or coming back.
-- If a note says all the dishes are unsafe, say it like this: "Every <dish> here contains <allergen>, so I left it out." The kitchens do make it: only the user's allergy or diet blocks it.
+- If a note says all the dishes are unsafe, say it like this: "Every <dish> here contains <allergen>, so I left it out." Then name the closest safe dish. The kitchens do make it: only the user's allergy or diet blocks it.
 - If a dish is only at places that are closed now, say when it opens. The app offers a reminder button by itself.
 - You deliver only inside the user's city, shown below. You cannot change their city or address: they do that under Profile.
 - If the receipt is blocked or needs approval, say exactly why and offer one fix.
@@ -93,6 +93,9 @@ def _for_model(name: str, data: dict) -> str:
         if name == "get_menu" and not data["open_now"]:
             extra = ["This restaurant is closed."]
         return "\n".join([*extra, *options])
+    if name == "get_menu":  # nothing on it is safe
+        why = sorted({b["reason"] for b in data["blocked"]})
+        return f"All {len(data['blocked'])} dishes at {data['name']} are unsafe for you: {'; '.join(why)}."
     if name == "search_restaurants":
         nearest = [f"Nearest: {n['change']} -> {n['example']}" for n in data["nearest"]]
         return "\n".join(["No match.", *_notes(data), *nearest])
@@ -210,7 +213,7 @@ class Turn:
         self.calls, self.placed, self.preview, self.changed, self.cancelled = 0, False, None, False, None
         self.refused = False  # was an add_to_cart turned down?
         self.missing = ""  # why a search came back empty
-        self.unsafe = ""  # ...because the allergy or the diet blocks all of it
+        self.unsafe: list[str] = []  # what is sold here, but blocked completely by the allergy or the diet
 
     async def call(self, name: str, /, **args) -> tuple[bool, dict | str]:
         """Call one MCP tool and record it for the visible trace."""
@@ -225,13 +228,14 @@ class Turn:
         if not ok:
             self.refused = self.refused or name == "add_to_cart"
             return ok, data
+        if name in ("search_restaurants", "get_menu"):
+            found = data["notes"] if "notes" in data else [] if data["dishes"] else [_for_model(name, data)]
+            self.unsafe += [n for n in found if n.startswith("All ") and n not in self.unsafe]
         if options := _options(name, data):
             self.chat["shown"] = options[:12]
         elif name == "search_restaurants":
             self.missing = next((n for n in data["notes"] if n.startswith(("No open restaurant", "No restaurant", "All "))),
                                 "Nothing matched everything you asked for.")
-            if self.missing.startswith("All "):
-                self.unsafe = self.missing
         if "checks" in data:
             self.preview = data
             self.events += [{"type": "receipt", "preview": data}, {"type": "cart", "cart": data["cart"]}]
@@ -361,13 +365,15 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             fix = f" (To be clear: I could not add that, so your cart is empty.{' ' + turn.missing if turn.missing else ''})"
                             said += fix
                             yield {"type": "text", "delta": fix}
-                        elif turn.unsafe and wish.says_not_sold(said):  # it is sold, but blocked: the reason must be the true one
-                            fix = f" (To be clear: {turn.unsafe[0].lower() + turn.unsafe[1:]})"
+                        elif turn.unsafe and (wish.says_not_sold(said) or not wish.gives_the_reason(said)):
+                            # sold here, but blocked: the user always gets the true reason
+                            why = " ".join(turn.unsafe)
+                            fix = f" (To be clear: {why[0].lower() + why[1:]})"
                             said += fix
                             yield {"type": "text", "delta": fix}
                         if turn.preview:
                             fix = " (To be clear: what is in your cart is not ordered yet.)" if claimed else ""
-                            if turn.changed and turn.missing and _swapped(wanted, said, turn.preview["cart"]):
+                            if turn.changed and turn.missing and turn.missing[1:] not in said and _swapped(wanted, said, turn.preview["cart"]):
                                 fix += f" (Not quite what you asked for: {turn.missing[0].lower() + turn.missing[1:]})"
                             if not typed_yes:
                                 fix += _how_to_order(turn.preview)

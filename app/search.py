@@ -289,16 +289,24 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
         for rid, names in places[:max(1, min(limit, 10))]
     ]
 
+    def note_if_all_unsafe(dishes: list, what: str):
+        if dishes and all(blocked_reasons(d, rules) for d in dishes):
+            why = sorted({reason for d in dishes for reason in blocked_reasons(d, rules)})
+            notes.append(f"All {len(dishes)} {what} are unsafe for you: {'; '.join(why)}.")
+
+    on_menus = [d for r in open_places for d in cat.menus[r.id]]
+    if len(parts) > 1:  # two dishes: each gets its own reason, also when the other one was found
+        for p in parts:
+            name = " ".join(dict.fromkeys(w for w in re.findall(r"[a-z]+", rest.lower()) if _words(w) & p.words))
+            note_if_all_unsafe([d for d in on_menus if matches(d) and p.fits(d, _have(d.id))], f"dishes here matching '{name}'" if name else f"{p.kind} dishes here")
     nearest: list[schemas.Relaxation] = []
     if not hits:
-        asked = " ".join(query.split()) or "that"
+        asked = " ".join(w for w in query.split() if not _words(w) & set(ignored)) or "that"
         if (parts or skip) and not (place and not open_places):  # a closed place was reported above
-            named = [d for r in open_places for d in cat.menus[r.id] if matches(d)]
-            unsafe = [d for d in named if blocked_reasons(d, rules)]
-            if named and len(unsafe) == len(named):
-                why = sorted({reason for d in unsafe for reason in blocked_reasons(d, rules)})
-                notes.append(f"All {len(named)} dishes here matching '{asked}' are unsafe for you: {'; '.join(why)}.")
-            elif not named:
+            named = [d for d in on_menus if matches(d)]
+            if len(parts) < 2:
+                note_if_all_unsafe(named, f"dishes here matching '{asked}'")
+            if not named:
                 later = [r for r in in_city if r not in open_places and any(matches(d) for d in cat.menus[r.id])]
                 soon = [r for r in later if r.is_open and any(matches(d) and not blocked_reasons(d, rules) for d in cat.menus[r.id])]
                 soon.sort(key=lambda r: geo.minutes_until_open(r, user))
@@ -307,10 +315,9 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
                              f"No open restaurant in {user.city} has a match for '{asked}' right now{opening}." if later else
                              f"No restaurant in {user.city} has a match for '{asked}' on its menu, open or closed.")
         elif cuisine:
-            named = [d for r in open_places if r.cuisine.lower() == cuisine.lower() for d in cat.menus[r.id]]
-            if named and all(blocked_reasons(d, rules) for d in named):
-                why = sorted({reason for d in named for reason in blocked_reasons(d, rules)})
-                notes.append(f"All {len(named)} {cuisine} dishes here are unsafe for you: {'; '.join(why)}.")
+            note_if_all_unsafe([d for r in open_places if r.cuisine.lower() == cuisine.lower() for d in cat.menus[r.id]], f"{cuisine} dishes here")
+        elif place:
+            note_if_all_unsafe(on_menus, f"dishes at {place}")
         if not open_places and not place:
             first = min((r for r in in_city if r.is_open), key=lambda r: geo.minutes_until_open(r, user))
             notes.append(f"Every restaurant in {user.city} is closed at this hour. The first one, {first.name}, opens at {geo.opening_time(first)}.")
