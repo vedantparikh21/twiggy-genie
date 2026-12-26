@@ -34,7 +34,18 @@ def test_what_is_there_is_answered_from_the_menus(genie, text):  # noqa: F811
 @pytest.mark.parametrize("text", [
     "something nice", "order from Spice House 7, whatever they recommend", "a masala dosa", "cancel my order", "make it two", "where is my order",
     "what is in my cart?", "why is this not available", "I am allergic to coffee", "swap the paneer for something less spicy", "pani puri please",
-    "remind me when khichdi is available", "Order from Dosa Junction 7", "yes", "a dosa and a coffee", "is it spicy?", "what options do I have to change my address"])
+    "remind me when khichdi is available", "Order from Dosa Junction 7", "yes", "a dosa and a coffee", "is it spicy?", "what options do I have to change my address",
+    # a dish or cuisine they do not want
+    "paneer nahi, aur kya option hai", "anything but paneer, what options are there", "dosa ke alawa kya options hai", "डोसा नहीं चाहिए और कोई ऑप्शन बताओ",
+    "not chinese, what else do you have", "no coffee, what else is there",
+    # choosing from what was shown, or asking about it
+    "yes add the one you recommended", "दूसरा ऑप्शन दे दो", "tell me more about the first option", "jo aapne suggest kiya tha wahi order kar do", "get me whatever you recommend",
+    "any option is fine, you choose", "do these options contain nuts?", "add the second of those options", "I'll take the cheapest one from the options", "add any dosa from the menu",
+    # an order in the same message
+    "make it two, what else is there", "add 2 pav bhaji and show me more options", "no more options, just order the dosa", "masala dosa chai",
+    # the order itself
+    "what else is in my order?", "meri order mein kya kya hai", "मेरे ऑर्डर में क्या क्या है", "maine kya kya order kiya", "dosa mein kya kya hota hai",
+    "swap the dosa for a pizza"])
 def test_other_messages_are_left_to_genie(make_user, text):
     assert options.answer(make_user(city="Bengaluru"), text, wish.read(text), "English") is None
 
@@ -84,8 +95,8 @@ def test_an_unsafe_card_cannot_be_forged(genie):  # noqa: F811
 
 def test_something_else_is_shown_not_added(genie):  # noqa: F811
     """They asked for pineapple sharbat and got gulab jamun in the cart."""
-    events = genie("a pizza please", [("search_restaurants", {"query": "pizza"})], [DOSA := ("add_to_cart", {"dish_id": "D0001"})],
-                   "No kitchen in the city makes pizza. Would you like a Mysore Masala Dosa instead?")
+    events = genie("a quesadilla please", [("search_restaurants", {"query": "quesadilla"})], [DOSA := ("add_to_cart", {"dish_id": "D0001"})],
+                   "No kitchen in the city makes that. Would you like a Mysore Masala Dosa instead?")
     assert genie.cart()["lines"] == [] and cards(events)[0]["dish_id"] == "D0001"
     assert receipts(genie("yes", [DOSA], "Added it. Say yes to order.")) == ["ready"]
 
@@ -113,3 +124,107 @@ def test_the_language_follows_the_last_message(text, earlier, expected):
 
 def test_hindi_in_english_letters():
     assert romanise("लेकिन पनीर नहीं मिल रहा, आप क्या चाहते हैं?") == "lekin paneer nahi mil raha, aap kya chaahte hain?"
+
+
+@pytest.fixture
+def chef(make_user):
+    return make_user(diet="nonveg", city="Bengaluru")
+
+
+def names(found):
+    return [d["name"].split(" (")[0] for g in found[1] for d in g["dishes"]]
+
+
+@pytest.mark.parametrize("text", ["any veg options?", "veg chinese options", "show me veg biryani options"])
+def test_veg_options_are_veg_for_everyone(chef, text):
+    found = options.answer(chef, text, wish.read(text), "English")
+    assert found is None or all(d["veg_type"] == "veg" for g in found[1] for d in g["dishes"])
+    assert found or "biryani" in text
+
+
+def test_food_from_elsewhere_is_named_and_the_closest_dishes_shown(chef):
+    text = "a paneer pizza please"
+    said_, _ = found = options.answer(chef, text, wish.read(text), "English")
+    assert "No kitchen in Bengaluru makes pizza" in said_ and "Paneer" in names(found)[0]
+
+
+def test_an_untracked_allergy_never_gets_a_bare_list(genie):  # noqa: F811
+    genie("I can't eat sesame, what options do I have?", "Our menus do not track sesame, sorry.")
+    assert genie.script.seen  # Genie answers, and it knows about the allergy
+
+
+@pytest.mark.parametrize("text,plates", [("3 options please", 1), ("I want 2 more options", 1), ("2 people ke liye options batao, 500 ke andar", 2), ("two dosas", 2)])
+def test_a_count_of_options_is_no_count_of_plates(text, plates):
+    assert options.plates(text) == plates
+
+
+def test_cards_for_two_fit_the_budget_for_two(genie):  # noqa: F811
+    events = genie("2 people ke liye options batao, 500 ke andar")
+    assert cards(events) and all(d["price"] * 2 <= 500 for d in cards(events))
+    assert receipts(genie(f"pick {cards(events)[0]['dish_id']} x 2")) == ["ready"]
+
+
+@pytest.mark.parametrize("asked,denied,dish,substitute", [
+    ("a masala chai please", "", "Mysore Masala Dosa", True), ("butter milk", "", "Paneer Butter Masala", True), ("a chicken burger", "", "Chicken Kathi Roll", True),
+    ("a pizza please", "", "Masala Dosa", True), ("prawn curry", "prawn curry", "Masala Dosa", True), ("sushi or pizza", "sushi", "Gulab Jamun", True),
+    ("ras malai please", "ras malai", "Rasmalai", False), ("one idly please", "idly", "Idli Sambar", False), ("panipuri please", "panipuri", "Pani Puri", False),
+    ("get me golgappa", "golgappa", "Pani Puri", False), ("masala dosa idli", "masala dosa idli", "Masala Dosa", False),
+    ("ek masala dosa ek gulab jamun", "masala dosa gulab jamun", "Gulab Jamun", False), ("masala dosa chai", "", "Masala Dosa", False), ("a dosa and a coffee", "", "Masala Dosa", False),
+    ("a pizza, or whatever is closest to it", "pizza", "Masala Dosa", False), ("pizza or anything else you like", "pizza", "Masala Dosa", False),
+    ("something chinese but healthy", "chinese healthy", "Veg Manchurian", False), ("something spicy under 300", "", "Masala Dosa", False), ("a dessert under 5", "dessert", "Masala Dosa", True)])
+def test_what_counts_as_a_substitute(chef, asked, denied, dish, substitute):
+    dish = next(d for d in catalog().dishes.values() if d.name.split(" (")[0] == dish
+                and catalog().restaurants[d.restaurant_id].cuisine != ("" if "chinese" not in asked else "Healthy"))
+    assert options.is_substitute(chef, asked, set(denied.split()), dish.id) is substitute
+
+
+def test_a_swap_for_something_not_sold_keeps_the_cart(genie):  # noqa: F811
+    genie("a dosa please", [("add_to_cart", {"dish_id": "D0001"})], "Say yes to order.")
+    events = genie("swap the dosa for a pizza", [("add_to_cart", {"dish_id": "D0011"}), ("add_to_cart", {"dish_id": "D0001", "quantity": 0, "mode": "set"})],
+                   "No kitchen here makes pizza. Would you like idli sambar instead?")
+    assert [x["dish_id"] for x in genie.cart()["lines"]] == ["D0001"] and cards(events)[0]["dish_id"] == "D0011"
+
+
+def test_a_receipt_follows_even_when_the_last_add_was_a_substitute(genie):  # noqa: F811
+    events = genie("a pizza and a masala dosa", [("add_to_cart", {"dish_id": "D0001"}), ("add_to_cart", {"dish_id": "D0011"})], "Added the dosa. Say yes to order.")
+    assert [x["dish_id"] for x in genie.cart()["lines"]] == ["D0001"] and receipts(events) == ["ready"]
+
+
+def test_remove_this_and_get_that_from_another_kitchen(genie):  # noqa: F811
+    """The model adds first, is refused, removes the old dish, and says it is all done."""
+    genie("a dosa please", [("add_to_cart", {"dish_id": "D0001"})], "Say yes to order.")
+    other = next(d["dish_id"] for d in cards(genie("aur kya options hai")) if d["restaurant_name"] != genie.cart()["restaurant_name"])
+    name = catalog().dishes[other].name.split(" (")[0]
+    events = genie(f"isko hata do aur {name.lower()} kar do", [("add_to_cart", {"dish_id": other})], [("add_to_cart", {"dish_id": "D0001", "quantity": 0, "mode": "set"})],
+                   f"{name} add kar diya hai. Order karne ke liye haan boliye.")
+    assert [(x["dish_id"], x["quantity"]) for x in genie.cart()["lines"]] == [(other, 1)] and receipts(events)[-1] == "ready"
+
+
+def test_no_yes_is_asked_for_an_empty_cart(genie):  # noqa: F811
+    assert "Your cart is empty" in said(genie("I feel like eating", "Our best is Masala Dosa. Order karne ke liye haan boliye."))
+
+
+def test_a_refused_swap_keeps_the_old_cart(genie):  # noqa: F811
+    shown = cards(genie("what is available?"))
+    dairy = next(d for d in shown if "dairy" in d["allergens"])
+    first = next(d for d in shown if d["restaurant_name"] != dairy["restaurant_name"] and "dairy" not in d["allergens"])
+    genie(f"pick {first['dish_id']} x 1")
+    genie("I am allergic to dairy", "Noted.")
+    genie(f"pick {dairy['dish_id']} x 1")
+    genie("yes")
+    assert [x["dish_id"] for x in genie.cart()["lines"]] == [first["dish_id"]]
+
+
+def test_what_the_search_found_becomes_cards(genie):  # noqa: F811
+    events = genie("paneer nahi, aur kya option hai", [("search_restaurants", {"query": "dosa"})], "Dosa hai. Kaunsa chahiye?")
+    assert cards(events) and all("Dosa" in d["name"] for d in cards(events))
+
+
+def test_a_tap_is_answered_in_the_language_of_the_chat(genie):  # noqa: F811
+    d = cards(genie("aur kya kya options hai"))[0]
+    assert "add ho gaya" in said(genie(f"pick {d['dish_id']} x 1"))
+
+
+@pytest.mark.parametrize("text", ["one batata vada please", "I am Abhi, what can I get right now?", "my friend Meri wants cake"])
+def test_english_with_an_indian_name_or_dish_is_english(text):
+    assert wish.language(text, "") == "English"

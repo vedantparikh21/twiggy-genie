@@ -222,6 +222,8 @@ class Turn:
         self.calls, self.placed, self.preview, self.changed, self.cancelled = 0, False, None, False, None
         self.refused = False  # was an add_to_cart turned down?
         self.denied: set[str] = set()  # words of searches that found nothing
+        self.found: list[str] = []  # dishes of the last search that found some
+        self.waiting: dict | None = None  # an add refused because the cart was from another restaurant
         self.proposed: list[str] = []  # dishes Genie wanted to add instead of what was asked
         self.missing = ""  # why a search came back empty
         self.unsafe: list[str] = []  # what is sold here, but blocked completely by the allergy or the diet
@@ -242,8 +244,10 @@ class Turn:
         if name in ("search_restaurants", "get_menu"):
             found = data["notes"] if "notes" in data else [] if data["dishes"] else [_for_model(name, data)]
             self.unsafe += [n for n in found if n.startswith("All ") and n not in self.unsafe]
-        if options := _options(name, data):
-            self.chat["shown"] = options[:12]
+        if shown := _options(name, data):
+            self.chat["shown"] = shown[:12]
+            if name == "search_restaurants":
+                self.found = [d["dish_id"] for r in data["results"] for d in r["dishes"]]
         elif name == "search_restaurants":
             self.missing = _why_empty(data["notes"])
             self.denied |= search._words(to_latin(f"{args.get('query') or ''} {args.get('cuisine') or ''}".lower()))
@@ -293,13 +297,11 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
         async with Client(streamable_http_client("http://genie/mcp", http_client=http)) as mcp:
             turn = Turn(mcp, chat)
             if accepts:
-                if replaces:
-                    await run_in_threadpool(contract.leave_cart, user)
-                said = await _bring(turn, offer or [])
+                said = await _bring(turn, offer or [], bool(replaces))
             elif tapped := PICK.fullmatch(text.strip()):
-                text, said, swap = await _pick(turn, user, tapped[1], min(max(int(tapped[2]), 1), 20))
+                text, said, swap = await _pick(turn, user, chat, tapped[1], min(max(int(tapped[2]), 1), 20))
                 if swap:
-                    yield {"type": "offer", "label": "Yes, start a new cart"}
+                    yield {"type": "offer", "label": swap["replaces"]}
             elif text.strip().lower() == REVIEW or not pending and wish.orders_by_name(text):
                 ok, data = await turn.call("preview_order")
                 said = basic.verdict(ok, data, "Here is your order") if ok else "Your cart is empty. What are you hungry for?"
@@ -382,10 +384,11 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             fix = " (To be clear: nothing is ordered yet, and your cart is empty.)"
                             said += fix
                             yield {"type": "text", "delta": fix}
-                        elif turn.refused and not turn.preview and not turn.cancelled and "?" not in said \
+                        elif not turn.preview and not turn.cancelled and "?" not in said \
                                 and (wish.claims_a_pick(said) or wish.invites_an_order(said)) \
                                 and not (await run_in_threadpool(orders.view_cart, user)).lines:  # "I've added it, say yes", but it was refused
-                            fix = f" (To be clear: I could not add that, so your cart is empty.{' ' + turn.missing if turn.missing else ''})"
+                            fix = "I could not add that, so your cart is empty." if turn.refused else "Your cart is empty, so there is nothing to order yet."
+                            fix = f" (To be clear: {fix}{' ' + turn.missing if turn.missing else ''})"
                             said += fix
                             yield {"type": "text", "delta": fix}
                         elif turn.unsafe and (wish.says_not_sold(said) or not wish.gives_the_reason(said)):
@@ -415,11 +418,12 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                 if said:
                     yield {"type": "text", "delta": said}
 
-    if turn.proposed and not turn.changed:
+    if turn.proposed:
         cards = await run_in_threadpool(options.instead, user, wanted, turn.proposed)
+    elif turn.found and not (cards or turn.changed or turn.preview or turn.cancelled):  # talked about dishes, added none
+        yield {"type": "options", "groups": await run_in_threadpool(options.found, user, turn.found), "quantity": options.plates(wanted)}
     if cards:
-        how_many = wish.read(wanted).quantity or 1
-        yield {"type": "options", "groups": cards, "quantity": how_many}
+        yield {"type": "options", "groups": cards, "quantity": options.plates(wanted)}
         said += f" {options.in_words(cards)}."
         chat["shown"] = [_line(d, f" | {d['restaurant_name']}") for g in cards for d in g["dishes"]]
     if swap:
@@ -513,27 +517,21 @@ def _language(chat: dict, text: str) -> str:
     return wish.language(text, next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), ""))
 
 
-async def _pick(turn: Turn, user, dish_id: str, quantity: int) -> tuple[str, str, dict | None]:
+async def _pick(turn: Turn, user, chat: dict, dish_id: str, quantity: int) -> tuple[str, str, dict | None]:
     """A tap on a dish card: (what the user said by tapping, the answer, what a "yes" would do next)."""
     dish = catalog().dishes.get(dish_id)
     place = catalog().restaurants[dish.restaurant_id] if dish else None
     if not dish or place.city != user.city:
         return "That dish", "That dish is not on a menu in your city. What are you hungry for?", None
     asked = f"{str(quantity) + ' x ' if quantity > 1 else ''}{dish.name} from {place.name}"
+    before = next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "assistant"), "")
+    added, question, button = options.TAPPED[wish.language(before, "").split()[0]]
     cart = await run_in_threadpool(orders.view_cart, user)
     if cart.lines and cart.restaurant_id != place.id:
-        return asked, (f"{dish.name} is at {place.name}, but your cart is from {cart.restaurant_name}, and one order comes from one kitchen. "
-                       "Shall I empty the cart and start with this one?"), {"offer": [{"dish_id": dish_id, "quantity": quantity}], "replaces": True}
-    return asked, basic.verdict(*await turn.add(dish_id=dish_id, quantity=quantity), f"Added {asked}"), None
-
-
-def _asked_for(text: str, dish_id: str) -> bool:
-    """Is this dish (one of) what the user named?"""
-    dish = catalog().dishes.get(dish_id)
-    if not dish:
-        return True  # the server refuses it with a better message
-    parts = [search._words(basic.wanted_words(p)) for p in re.split(r"\b(?:or|and|with|plus|aur|ya)\b|[,&+;.]", text)]
-    return any(p and p <= search._have(dish_id) for p in parts) or catalog().restaurants[dish.restaurant_id].cuisine == _wanted_cuisine(text)
+        return asked, question.format(dish=dish.name, place=place.name, other=cart.restaurant_name), {
+            "offer": [{"dish_id": dish_id, "quantity": quantity}], "replaces": button}
+    ok, data = await turn.add(dish_id=dish_id, quantity=quantity)
+    return asked, added.format(dish=asked) if ok and data["status"] == "ready" else basic.verdict(ok, data, f"Added {asked}"), None
 
 
 def _asked(text: str) -> str:
@@ -542,10 +540,11 @@ def _asked(text: str) -> str:
     return basic._AVOIDED.sub(" ", t)
 
 
-async def _bring(turn: Turn, offer: list[dict]) -> str:
+async def _bring(turn: Turn, offer: list[dict], replaces: bool = False) -> str:
     """Yes to the dishes offered after a move. It fills the cart and shows the receipt; ordering still takes its own yes."""
     for dish in offer:
-        ok, data = await turn.call("add_to_cart", **dish, mode="set")
+        # replace_cart checks the new dish first, so a refusal leaves the old cart as it was
+        ok, data = await turn.call("add_to_cart", **dish, mode="set", **({"replace_cart": True} if replaces else {}))
         if not ok:
             return f"I could not do that: {basic._plain(data)}"
     if not offer:
@@ -601,6 +600,8 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
     messages = [{"role": "system", "content": f"{rules}\n\n# Right now\n{state}\n\n# Reply language\n{language}"},
                 *past, {"role": "user", "content": text}]
     asked = _asked(text)
+    food, _, rest = options.unsold(asked)
+    gone = food and not basic.wanted_words(rest)  # "swap the dosa for a pizza": there is nothing to swap it for
     tools = tools_for_model((await turn.mcp.list_tools()).tools)
     allowed = {t["function"]["name"] for t in tools}
 
@@ -629,6 +630,11 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
                 messages += [{"role": "assistant", "content": reply.text},
                              {"role": "user", "content": "(App: the cart is still empty. Call add_to_cart now for the dish you just named.)"}]
                 continue
+            if turn.waiting and "?" not in reply.text and not (await run_in_threadpool(orders.view_cart, user)).lines:
+                # "Remove this and get a dosa": the add came first and was refused, then the cart was emptied. Now it fits.
+                await turn.add(**turn.waiting)
+                for event in turn.drain():
+                    yield event
             return
         if reply.text:
             yield {"type": "text", "delta": "\n"}
@@ -651,18 +657,21 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
                 searched = searched or name == "search_restaurants"
                 if name == "add_to_cart" and args.get("quantity") == wished.quantity and wish.sets_quantity(text):
                     args["mode"] = "set"  # "make it two" is two, not two more
-                if name == "add_to_cart" and args.get("quantity") != 0 and turn.denied & search._words(asked) \
-                        and not _asked_for(asked, str(args.get("dish_id"))):
+                removes = args.get("quantity") == 0
+                if name == "add_to_cart" and removes and gone and not re.search(r"\bhata\w*", text) and not basic._REMOVE.search(text.lower()):
+                    answer = "Not removed: what they want instead is not sold. Keep this dish until they have chosen another."
+                elif name == "add_to_cart" and not removes and options.is_substitute(user, asked, turn.denied, str(args.get("dish_id"))):
                     # They asked for one thing, it is not to be had, and this is another: that is for them to choose.
                     turn.proposed.append(str(args.get("dish_id")))
                     turn.refused = True
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": (
-                        "Not added: this is not what the user asked for. The app shows it to them as a card, with a few others. "
-                        "Say in one sentence why they cannot have what they asked for, then ask if they would like this one instead.")})
-                    continue
-                ok, data = await turn.call(name, **args)
-                answer = _for_model(name, data) if ok else f"Refused. {data}"
-                cart_changed = (cart_changed or name == "add_to_cart") and not (ok and name == "preview_order")
+                    answer = ("Not added: this is not what the user asked for. The app shows it to them as a card, with a few others. "
+                              "Say in one sentence why they cannot have what they asked for, then ask if they would like this one instead.")
+                else:
+                    ok, data = await turn.call(name, **args)
+                    answer = _for_model(name, data) if ok else f"Refused. {data}"
+                    if not ok and "DIFFERENT_RESTAURANT" in str(data):
+                        turn.waiting = args
+                    cart_changed = (cart_changed or name == "add_to_cart") and not (ok and name == "preview_order")
             if cart_changed and i == len(reply.tool_calls) - 1:
                 ok, data = await turn.call("preview_order")
                 if ok:

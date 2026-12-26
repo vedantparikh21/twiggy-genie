@@ -362,8 +362,8 @@ def changes_a_limit(text: str) -> bool:
 
 
 _HINGLISH = re.compile(r"\b(?:kuch|hai|hain|nahi|nahin|mujhe|chahiye|karo|kardo|kar do|andar|aur|bhai|wala|wali|teekha|kya|koi|haan|"
-                       r"dena|bata\w*|mangwa\w*|khana|accha|achha|achcha|acha|bhi|yaar|hoon|kitna|kahan|jaldi|meetha|karna|"
-                       r"ka|ke|kar|kuchh|dijiye|dijie|kijiye|rahega|raha|rahi|rahe|peen[ae]|aap|aapk[aei]|mera|meri|abhi|toh|thoda|zyada|lao|yeh|woh|milega|dikha\w*)\b")
+                       r"dena|bata(?!ta)\w*|mangwa\w*|khana|accha|achha|achcha|acha|bhi|yaar|hoon|kitna|kahan|jaldi|meetha|karna|"
+                       r"ka|kar|kuchh|dijiye|dijie|kijiye|rahega|rahi|rahe|peen[ae]|aap|aapk[aei]|mera|toh|thoda|zyada|yeh|woh|milega|dikha\w*)\b")
 
 
 def language(text: str, earlier: str = "") -> str:

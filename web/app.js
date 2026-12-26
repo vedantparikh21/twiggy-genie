@@ -134,9 +134,10 @@ const log = $("log");
 const scroll = () => { log.scrollTop = log.scrollHeight; };
 const say = (who, text) => { const node = el("div", { className: "msg " + who, textContent: text }); log.append(node); scroll(); return node; };
 const note = (text) => say("genie", text);
-const staleReceipts = () => log.querySelectorAll(".receipt:not(.stale)").forEach((r) => {
-  r.classList.add("stale"); r.querySelectorAll("button").forEach((b) => b.remove());
-});
+const staleReceipts = () => {
+  log.querySelectorAll(".receipt:not(.stale)").forEach((r) => { r.classList.add("stale"); r.querySelectorAll("button").forEach((b) => b.remove()); });
+  log.querySelectorAll(".offer").forEach((b) => b.remove());  // a yes belongs to the latest question only
+};
 
 function receipt(p) {
   const limitOnly = p.status === "blocked" && p.checks.every((c) => c.passed || c.severity !== "hard" || ["price_limit", "delivery_time"].includes(c.rule));
@@ -169,7 +170,7 @@ const showDetails = () => document.body.classList.toggle("details", details.chec
 details.onchange = () => { showDetails(); try { localStorage.setItem("details", details.checked ? "on" : "off"); } catch (e) { /* fine */ } };
 showDetails();
 function inPlainWords({ name, args, ok, summary }) {
-  if (!ok) return `${(STEPS[name] || name).replace(/^./, (c) => c.toUpperCase())}: not allowed. ${summary.split(": ").pop()}`;
+  if (!ok) return `A rule said no: ${(summary.match(/: [A-Z_]+: (.*?\.)(\s|$)/) || [, "that is not possible."])[1]}`;  // the rest is a hint for the model
   if (name === "search_restaurants") {
     const about = [args.query && `“${args.query}”`, args.cuisine, args.max_price && `up to ${rupees(args.max_price)}`, args.max_eta_minutes && `within ${args.max_eta_minutes} min`].filter(Boolean).join(", ");
     return `Searched the menus${about ? " for " + about : ""}: ${/^D\d{4} /m.test(summary) ? "found some" : "no match"}`;
@@ -243,7 +244,7 @@ async function send(text, shown = text) {
     if (e.type === "error") answer.textContent = e.message;
     if (e.type === "tool") {
       trace.hidden = false;
-      done.add(STEPS[e.name]);
+      done.add(e.ok ? STEPS[e.name] : "was stopped by a rule");
       steps.append(el("li", {}, inPlainWords(e), el("div", { className: "raw" }, el("code", { textContent: `${e.name}(${JSON.stringify(e.args)})` }), ` ${e.ms} ms `,
         e.ok ? null : el("span", { className: "no", textContent: "refused" }), el("pre", { textContent: e.summary }))));
       summary.textContent = "Genie " + [...done].join(", ");
@@ -268,8 +269,9 @@ async function send(text, shown = text) {
   const heard = answer.textContent;
   if (offer) answer.append(el("br"), el("button", { className: "link", textContent: `🔔 Ping me when ${offer} is available`, onclick: (ev) => { ev.target.remove(); askToNotify(); send(`Remind me when ${offer} is available`); } }));
   if (choices) log.append(dishCards(choices.groups, choices.quantity));
-  if (yes) answer.append(el("div", { className: "choices" }, el("button", { className: "primary", textContent: yes, onclick: (ev) => { if (!busy) { ev.target.remove(); send("bring my cart here", yes); } } })));
-  scroll(); speak(heard + (choices ? " " + choices.groups.flatMap((g) => g.dishes.map((d) => d.name.split(" (")[0])).slice(0, 4).join(", ") : ""));
+  if (yes) answer.append(el("div", { className: "choices" }, el("button", { className: "primary offer", textContent: yes, onclick: () => { if (!busy) send("bring my cart here", yes); } })));
+  choices ? answer.scrollIntoView({ block: "start" }) : scroll();
+  speak(heard + (choices ? " " + choices.groups.flatMap((g) => g.dishes.map((d) => d.name.split(" (")[0])).slice(0, 4).join(", ") : ""));
   paper?.querySelectorAll("button").forEach((b) => { b.disabled = false; });
   busy = false; $("send").disabled = $("new-wish").disabled = false; $("text").focus();
 }
@@ -328,7 +330,7 @@ function checkVoice() {
 }
 function speak(text) {
   const lang = /[\u0900-\u097F]/.test(text) ? "hi" : "en", voice = voiceFor(lang);
-  if (!$("speak").checked || !window.speechSynthesis || lang === "hi" && !voice) return;
+  if (!$("speak").checked || !window.speechSynthesis || lang === "hi" && !voice) { $("no-voice").hidden = !($("speak").checked && lang === "hi") && !$("speak").disabled; return; }
   const words = new SpeechSynthesisUtterance(text.replaceAll("Rs ", lang === "hi" ? "रुपये " : "rupees ").replace(/\p{Extended_Pictographic}/gu, ""));
   words.lang = lang === "hi" ? "hi-IN" : "en-IN";
   if (lang === "hi") {
@@ -390,7 +392,7 @@ async function open() {
   closeStreams();
   $("welcome").hidden = true; $("app").hidden = $("nav").hidden = false;
   log.replaceChildren(); showCart(past.cart);
-  past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", ["confirm this receipt", "bring my cart here"].includes(m.content) ? "Yes" : m.content));
+  past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", ["confirm this receipt", "bring my cart here"].includes(m.content) ? "Yes" : m.content.replace(/ (Tap one, or t|Tap kijiye, ya |टैप कीजिए, या )/, (x) => x.startsWith(" Tap one") ? " T" : " ")));
   if (!past.messages.length) greet();
   await showActiveOrder(); await checkReminders();
   scroll();

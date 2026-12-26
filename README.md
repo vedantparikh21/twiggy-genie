@@ -11,6 +11,9 @@ a receipt with a ✓ or ✗ for every clause, and nothing is ordered until you s
 - **MCP endpoint:** `https://twiggy-genie-c4tf.onrender.com/mcp`
 - **How it works and why:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
+Try "what can I get right now?", or speak in English, Hinglish or Hindi (Chrome and Edge). The chat says in plain words which tools
+Genie used. To see the raw calls and the model, tick "Show the raw tool calls" under "Connect an assistant".
+
 ## Get a test token
 
 ```bash

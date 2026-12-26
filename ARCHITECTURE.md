@@ -58,6 +58,20 @@ exist. For the last one the tool itself reports it: "Spice House 7" never quietl
 Models are unreliable at this, so code decides the clear half: if `wish.py` found a diet, limit, allergy or taste, the first
 step must be a tool call. A model that answers with a question anyway is skipped, and the next one in the chain gets the turn.
 
+## What is there, and what is not
+
+A user once asked by voice for something to drink. The model offered lassi, juice and chai, which no menu has, and then put
+a dessert in the cart. Two rules came out of that:
+
+- **"What is available?" is answered by `options.py`, not by a model.** It shows real dishes as cards: open now, safe for this
+  user, inside their limits. It only shows, so reading a message too widely costs a list, never a wrong order. A tap adds the
+  dish, and the receipt still needs a yes.
+- **A substitute is offered, never added.** When a search for the dish they named found nothing, `agent.py` refuses to add
+  anything else. The user sees it as a card and chooses.
+
+The reply follows the letters of the last message. If a model still answers a Hinglish message in Devanagari, code spells it in
+English letters. Hindi is read aloud only where the browser has a Hindi voice; elsewhere that box is switched off.
+
 ## Reminders
 
 "Ping me when khichdi is available" is handled by `reminders.py`, not by the model and not as a ninth MCP tool. Menus are

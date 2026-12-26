@@ -103,7 +103,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: .3rem; }
 .tick { display: block; margin-top: 1rem; }
 .options { display: grid; gap: .9rem; width: min(100%, 38rem); }
 .options h3 { font: 700 1.05rem var(--display); margin: 0 0 .35rem; color: var(--leaf); }
-.dishes { display: grid; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr)); gap: .5rem; }
+.dishes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .5rem; }
 .dish { display: grid; gap: .1rem; align-content: start; text-align: left; line-height: 1.3; padding: .6rem .8rem; border-left: 4px solid var(--leaf); }
 .dish.nonveg { border-left-color: var(--chilli); } .dish.egg { border-left-color: var(--marigold); }
 .dish small { color: var(--soft); }

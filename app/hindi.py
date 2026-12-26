@@ -32,6 +32,8 @@ _WORDS = {
     # "what else is there?"
     "ऑप्शन": "option", "ऑप्शंस": "options", "ऑप्शन्स": "options", "विकल्प": "options", "आईडिया": "idea", "आइडिया": "idea", "मेन्यू": "menu", "मेनू": "menu",
     "बता": "bata", "बताओ": "batao", "बताइए": "bataiye", "दिखा": "dikha", "दिखाओ": "dikhao", "मिलेगा": "milega", "मिलता": "milta",
+    "मेरा": "mera", "मेरी": "meri", "मेरे": "mere", "मैंने": "maine", "ऑर्डर": "order", "में": "mein", "पहला": "pehla", "पहली": "pehli",
+    "दूसरा": "doosra", "दूसरी": "doosri", "तीसरा": "teesra", "तीसरी": "teesri", "अलावा": "alawa",
     "उपलब्ध": "available", "अवेलेबल": "available", "सुझाव": "suggestion", "कौन": "kaun",
 }
 _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
