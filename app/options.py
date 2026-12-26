@@ -318,7 +318,7 @@ def instead(user, text: str, proposed: list[str], said: str = "") -> list[dict]:
     return _cards(user, near, 3, 2)
 
 
-_NO_WISH = re.compile(r"\b(?:never|hate|dislike|stopped|sick|nafrat|where|(?:my|mer[aei]) [\w ]*order)\b|^(?:is|are|does)\b(?! there)")
+_NO_WISH = re.compile(r"\bi (?:also |do |can |only |just )?eat\b|\b(?:eggs?|and[ae]) (?:(?:is|are|bhi|to) )*(?:ok|okay|fine|allowed|khat[aie]|chaleg[ai]|chalenge|theek)\b|\b(?:never|hate|dislike|stopped|sick|nafrat|where|(?:my|mer[aei]) [\w ]*order)\b|^(?:is|are|does)\b(?! there)")
 
 
 def for_a_friend(user, text: str) -> str:

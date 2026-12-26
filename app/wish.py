@@ -80,7 +80,7 @@ def _price(t: str) -> tuple[int | None, int | None]:
         currency = m[1] or m[4] or m[7]
         if _NOT_A_PRICE.search(before) or not (currency or thousand or _STANDS_ALONE.match(t[m.end():])) and re.match(r"(?:keep|only|just) ", m[0]):
             continue
-        if re.match(rf"\s*(?:{_CURRENCY})?\s*(?:off|cashback|cash back|coupon|discount|refund|back|extra|from)\b", t[m.end():]):
+        if re.match(r"(?:keep|only|just) ", m[0]) and re.match(rf"\s*(?:{_CURRENCY})?\s*(?:off|cashback|cash back|coupon|discount|refund|back|extra|from)\b", t[m.end():]):
             continue  # "I just got Rs 100 cashback"
         if not currency and not thousand and (_ARRIVING.search(before) or m[5] and value <= 120 and re.search(r"\b(?:in|within)\s*$", before)):  # "in 40 tops"
             minutes = value
@@ -145,7 +145,10 @@ _DENIED = re.compile(  # "no allergies", "not allergic to nuts"
 _ALLERGY = re.compile(r"\b(?:al+erg(?:ic|y|ies)|intoleran(?:t|ce)(?=\s+(?:to|of)\b))\b(\s*:|\s+(?:to|of|is|are|include)\b)?")
 _LEAD = re.compile(r"^[\s:=\-]*+(?:(?:to|of|is|are|include|both|all|any|some|the|hai|hain|and|also|from)\b[\s:]*+)*+")
 _NOT_ALLERGENS = set("""my an any no the have food severe your with and or a i is so because of this that it bad mild some known
-    every without mujhe mera meri mere usko koi bad serious what which has had mention mentioned se to anything something everything many few other cheez chiz kisi kuch kis usse isse inse unse""".split())
+    every without mujhe mera meri mere usko koi bad serious what which has had mention mentioned se to anything something everything many few other kisi kuch kis usse isse inse unse""".split())
+# "cheez" is a thing after "kisi" and the like, and cheese otherwise
+_CHEESE = re.compile(r"(?<!\w)(?:cheez|chiz|चीज़|चीज़|चीज)(?!\w)(?=[^.;!?]{0,20}al+erg)|(?<=allergic to )(?:cheez|chiz)\b")
+_SOME = re.compile(r"(?:kisi|kisee|kuch|kuchh|ek|is|us|iss|uss|koi|wal[aei]|har|aur|aisi|किसी|कुछ|इस|उस|एक|हर)\s*(?:bhi\s*|भी\s*)?$")
 
 
 @functools.cache
@@ -183,6 +186,7 @@ def _listed_before(t: str) -> set[str]:
 
 
 def _allergies(t: str) -> set[str]:
+    t = _CHEESE.sub(lambda m: "something" if _SOME.search(t[:m.start()]) else "cheese", t)
     t = _DENIED.sub(" ", t)
     t = re.sub(r"\btil(?= (?:then\b|\d{1,2}(?::\d\d)? ?(?:am|pm|baje|o'?clock)\b))", "until", t)  # not sesame
     found: set[str] = set()
@@ -231,6 +235,7 @@ _NO_MEAT = re.compile(rf"(?:{_NEVER}|\bnot\s+|\bnever\s+){_FILL}{_MEAT}\w*(?:{_S
 _NO_FLESH = re.compile(rf"(?:{_NEVER}|\b(?:not|never|nothing)\s+){_FILL}(?:meat|non[\s-]?veg\w*)"
                        r"|\b(?:meat|maas|non[\s-]?veg\w*)\s+(?:(?:khana|bilkul|bhi|kabhi)\s+){0,2}(?:nahi|nahin|mat)\b")
 # "I don't really eat eggs", "nobody eats eggs", "eggs are not ok", "does it contain egg?"
+_NO_ANDE = re.compile(r"\band[ae]\b[^,;.!?]{0,30}?\b(?:nahi|nahin|mat)\b")
 _NO_EGGS = re.compile(r"(?:n't|\b(?:dont|not|never|nobody|no one|none))\b(?! mind)(?:(?!\bbut\b)[^,;.!?]){0,30}?\beggs?\b"
                       r"|\beggs? (?:(?:is|are) not|isn't|aren't)\b|\b(?:does|do|is|are|any|contains?)\b[^,;.!?]*\beggs?(?: in [^,;.!?]*)?\s*\?")
 _NOT = r"(?<!not )(?<!not a )(?<!no )(?<!non )(?<!non-)(?<!isn't )(?<!aren't )(?<!without )(?<!remove )(?<!nor )"
@@ -266,11 +271,13 @@ def read(text: str) -> Wish:
     allergens = _allergies(t)
 
     liked = t
-    for pattern in (_NO_MEAT, _NO_FLESH, _NO_EGGS, *_AVOID):  # "vegetarian, no eggs, no chicken" does not ask for either
+    for pattern in (_NO_ANDE, _NO_MEAT, _NO_FLESH, _NO_EGGS, *_AVOID):  # "vegetarian, no eggs, no chicken" does not ask for either
         liked = pattern.sub(" ", liked)
     vegetarian = re.search(rf"{_NOT}\b(?:vegetarians?|pure veg|only veg|sirf veg|veg only|veg food only|shakahari|vegan|(?:i am|i'm|im) (?:a )?veg)\b", t)
     eats_eggs = re.search(r"\b(?:eats?|have|take) eggs?\b|\beggs? (?:is |are )?(?:ok|okay|fine|allowed)\b|\band[ae] (?:(?:bhi|to) )?(?:khat[aie]|chaleg[ai]|chalenge|theek|ok)\b", liked)
-    if eats_eggs and vegetarian or re.search(rf"{_NOT}\beggetarian\b", t):
+    if re.search(rf"{_NOT}\bvegan\b", t) and eats_eggs:
+        allergens.add("dairy")
+    if eats_eggs and (vegetarian or re.search(rf"{_NOT}\bjain\b", t)) or re.search(rf"{_NOT}\beggetarian\b", t):
         wish.diet = "eggetarian"
     elif not re.search(_MEAT, liked):  # "one vegetarian thali and a chicken biryani" must not ban the chicken
         if re.search(rf"{_NOT}\bjain\b", t):
@@ -404,6 +411,28 @@ def mentions_a_friend(text: str) -> bool:
     t = _clean(text)
     return re.search(rf"\b{_FOR_FRIEND}|\b(?:my|mera|mere|meri) {_FRIEND}\b", t) is not None and not re.search(
         r"^\W*(?:no|nah|nope|nahi|nahin|never)\b|\b(?:not|never) for\b|n't for\b|\b(?:liye|lie) (?:nahi|nahin|mat)\b", t)
+
+
+_ME = r"(?:i am|i'm|im|main?)\b.{0,25}\b(?:veg\w*|jain|shakahari|eggetarian)|\bfor me\b|\bmere liye\b"
+
+
+def is_about_me(text: str) -> bool:
+    """"I am vegetarian, so a thali for me too", in an order for a friend. "Only veg please" and "she is vegetarian" are about the order."""
+    return re.search(rf"\b{_ME}", _clean(text)) is not None
+
+
+def is_not_for_a_friend(text: str) -> bool:
+    """They take it back: "no, it is not for a friend", "it's for me", "forget my friend"."""
+    t = _clean(text)
+    return re.search(rf"(?:\b(?:not|never)|n't) (?:meant )?for (?:(?:a|my|the|any) )?{_FRIEND}\b|\bforget (?:about )?(?:(?:a|my|the) )?{_FRIEND}\b"
+                     rf"|\b{_FRIEND} (?:ke|k) (?:liye|lie) (?:nahi|nahin)\b|\b(?:it'?s|it is|this is|that is) (?:only |just )?for (?:me|myself)\b(?! (?:too|also|and)\b)"
+                     r"|\b(?:mere|apne|khud ke) (?:liye|lie) (?:hi )?hai\b", t) is not None
+
+
+def is_for_me(text: str) -> bool:
+    """"Something for me now". Nobody else is meant."""
+    t = _clean(text)
+    return re.search(r"\b(?:for me|for myself|mere liye|apne liye)\b", t) is not None and re.search(rf"\b{_FRIEND}\b", t) is None
 
 
 def asks_for_more(text: str) -> bool:

@@ -45,13 +45,14 @@ def is_for_friend(said: dict) -> bool:
 
 
 def pin(cart: Cart, *, diet=None, allergens=(), max_total=None, max_eta_minutes=None,
-        user_said: bool = False, own_diet: str = "", about_friend: bool = False) -> dict:
+        user_said: bool = False, own_diet: str = "", about_me: bool = False) -> dict:
     """Add clauses. Returns the limits a tool tried to raise, which are NOT applied.
 
     `user_said` is True only when our own code read the number in the user's message."""
     said, raised = dict(cart.rules), {}
-    if diet and not (is_for_friend(said) and normalise_diet(diet) == own_diet and not about_friend):
-        # in an order for a friend, "I am vegetarian" is about the user: it must not block the friend's dish
+    if diet and not (is_for_friend(said) and normalise_diet(diet) == own_diet and (about_me or not user_said)):
+        # In an order for a friend, "I am vegetarian" is about the user, and a model may echo the profile's diet: neither
+        # blocks the friend's dish. "Only veg please" and "she is vegetarian" do.
         said["diet"] = stricter_diet(normalise_diet(diet), said.get("diet"))
     tracked, untracked = read_allergens(allergens)
     if tracked:

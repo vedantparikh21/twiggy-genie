@@ -335,10 +335,15 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     before = (await run_in_threadpool(orders.view_cart, user)).applied_rules.max_eta_minutes
                     if before and clauses["max_eta_minutes"] > before:  # "why 45 minutes?" does not loosen a limit
                         del clauses["max_eta_minutes"]
+                if wish.is_not_for_a_friend(text):  # the exception ends at once, even with the friend's dish in the cart
+                    await run_in_threadpool(contract.drop_limit, user, "for_friend")
+                elif wish.is_for_me(text):
+                    await run_in_threadpool(contract.end_friend_order, user)
                 if clauses:
-                    rules, limits = await run_in_threadpool(lambda: contract.remember(user, user_said=True, about_friend=wish.mentions_a_friend(text), **clauses))
+                    rules, limits = await run_in_threadpool(lambda: contract.remember(user, user_said=True, about_me=wish.is_about_me(text), **clauses))
                     yield {"type": "contract", "contract": contract.describe(rules, limits).model_dump()}
-                if treat and wish.mentions_a_friend(text) and not (wish.asks_for_more(text) or basic.wanted_words(text) or basic.cuisine_in(text)):
+                if treat and (wish.is_yes(text) or wish.mentions_a_friend(text) and not (
+                        wish.asks_for_more(text) or basic.wanted_words(text) or basic.cuisine_in(text))):
                     wanted, asks_again = treat, True  # "for my friend, she is allergic to dairy": pinned above, now the question again
                     said = options.FRIEND[spoken][4 if not await run_in_threadpool(options.for_a_friend, user, treat) else 5 if clauses else 6]
                 else:
@@ -448,7 +453,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
             and (dish := await run_in_threadpool(options.for_a_friend, user, wanted)) and await run_in_threadpool(_is_a_person, token):
         key = spoken if asks_again else _language(chat, wanted).split()[0]
         ask, label, *_ = options.FRIEND[key]
-        ask = "" if asks_again else ask.format(dish=dish)
+        ask = "" if asks_again else f"\n{options.FRIEND[key][6]}" if wish.mentions_a_friend(wanted) else ask.format(dish=dish)
         said += ask
         yield {"type": "text", "delta": ask}
         yield {"type": "offer", "label": label, "send": FRIEND}
@@ -482,27 +487,30 @@ def _is_a_person(token: str) -> bool:
 
 
 # "I could not find it", "no such restaurant": Genie said itself that the place does not exist.
-_NO_SUCH_PLACE = re.compile(r"\bno (?:\w+ ){0,2}(?:restaurant|place|kitchen|such)\b|(?:\bnot|\bunable|\bcannot|n't) (?:\w+ ){0,3}(?:find|found|exist\w*|available|listed|see|a restaurant|here)\b"
+_NO_SUCH_PLACE = re.compile(r"\bno (?:\w+ ){0,2}(?:restaurant|place|kitchen|such)\b|(?:\bnot|\bunable|\bcannot|n't) (?:\w+ ){0,3}(?:find|found|locate|exist\w*|available|listed|see|a restaurant|here)\b"
                             r"|\bunavailable\b|\b(?:nahi|nahin)\b")
 
 
 def _what_is_true(turn: Turn, user, said: str) -> str:
     """Two things a small model gets wrong: it leaves out that a restaurant does not exist, or it says that it changed the cart when it did not."""
     fix, t = "", to_latin(said.lower().replace("’", "'"))
-    if turn.no_place and not _NO_SUCH_PLACE.search(t):
+    place = (re.search(r"called (.+) in ", turn.no_place.lower()) or [""] * 2)[1]
+    if turn.no_place and not _NO_SUCH_PLACE.search(t) and not (place and re.search(rf"(?:\b(?:no|not|nahi|nahin)\b|n't\b)[^.!?]*{re.escape(place)}|{re.escape(place)}[^.!?]*(?:\b(?:no|not|nahi|nahin)\b|n't\b)", t)):
         fix += f" (To be clear: {turn.no_place[0].lower() + turn.no_place[1:]})"
-    lines = orders.view_cart(user).lines if not turn.changed and wish.claims_a_change(said) else []
-    if lines and not any(_describes(t, x) for x in lines):
+    cart = orders.view_cart(user) if not turn.changed and wish.claims_a_change(said) else None
+    lines = cart.lines if cart else []
+    if lines and not any(_describes(t.replace((cart.restaurant_name or "-").lower(), " "), x) for x in lines):
         fix += f" (To be clear: your cart has not changed. It has {', '.join(f'{x.quantity} x {x.name}' for x in lines)}.)"
     return fix
 
 
 def _describes(said: str, line) -> bool:
     """"I picked the Masala Dosa" is true of a cart that has one, "I added a second" and "2 Masala Dosas" are not."""
+    said = re.sub(r"\b(?:one(?! more)|two|three|four|ek|do|teen|both)\b", lambda m: str({"two": 2, "do": 2, "both": 2, "three": 3, "teen": 3, "four": 4}.get(m[0], 1)), said)
     named = search._words(basic.dish_words(said))
     amount = re.search(rf"\b(\d+)(?= ?x\b| plates?\b| (?:{'|'.join(map(re.escape, line.name.lower().split()))}))|\bx ?(\d+)\b", said)
     return bool(named) and named <= search._words(line.name) and (not amount or int(amount[1] or amount[2]) == line.quantity) and not re.search(
-        r"\b(?:second|another|one more|extra|more|two|three|both|aur|swapped|removed|cleared|emptied|changed|updated|replaced|hata|badal)\b|हटा|बदल", said)
+        r"\b(?:second|another|one more|extra|more|aur|swapped|removed|cleared|emptied|changed|updated|replaced|hata|badal)\b|हटा|बदल", said)
 
 
 def _still_asks(rest: str) -> bool:

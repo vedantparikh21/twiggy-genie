@@ -222,6 +222,32 @@ def test_no_is_not_a_yes_and_a_taste_is_not_a_no(visitor):
     assert offers(visitor(diet="veg", allergens=())("chicken biryani for my friend, not too spicy", LEFT_OUT, "I left it out."))
 
 
+def test_a_bare_yes_shows_the_button_again(visitor):
+    talk = offered(visitor, "chicken biryani", allergens=())
+    again = talk("yes")
+    assert offers(again) and "Tap here" in said(again) and not talk.cart()["applied_rules"]["for_friend"]
+    assert cards(talk("it's for my friend")) and talk.cart()["applied_rules"]["for_friend"]
+
+
+def test_said_at_once_that_it_is_for_a_friend(visitor):
+    first = visitor(diet="veg", allergens=())("chicken biryani for my friend", LEFT_OUT, "I left it out.")
+    assert "Is it a treat" not in said(first) and "Tap here" in said(first) and offers(first)
+
+
+@pytest.mark.parametrize("text", ["sirf veg chahiye", "pure veg please", "veg only please", "wo shakahari hai", "वो शाकाहारी है", "she is vegetarian too",
+                                  "no it is not for a friend, it is for me", "forget my friend, i will eat alone", "something for me now, a chicken dish", "mere liye hai"])
+def test_friend_mode_ends_or_tightens_when_they_say_so(visitor, text):
+    talk = offered(visitor, "chicken biryani", diet="veg", allergens=())
+    talk(agent.FRIEND)
+    talk(text, "All right.")
+    assert talk.cart()["applied_rules"]["diet"] == "veg"
+
+
+@pytest.mark.parametrize("text", ["ande chalenge", "main anda khata hoon", "I eat eggs", "eggs are fine"])
+def test_eating_eggs_is_no_wish_for_a_friend(visitor, text):
+    assert offers(visitor(diet="veg", allergens=())(text, "Noted.")) == []
+
+
 def test_the_sentence_without_a_question_keeps_the_receipt(visitor):
     talk = visitor(diet="nonveg", allergens=())
     dish = cards(talk("show me chicken biryani options"))[0]["dish_id"]

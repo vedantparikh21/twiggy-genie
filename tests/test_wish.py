@@ -172,6 +172,8 @@ def test_not_spicy_is_never_read_as_spicy(text):
     ("ek hazaar paanch sau tak", 1500, None), ("saadhe teen sau tak", 350, None), ("साढ़े तीन सौ तक", 350, None), ("teen sau pachas ke andar", 350, None),
     ("under two hundred and two dosas", 200, None), ("I can't spend over 300 today", 300, None), ("chicken 65 at most 300", 300, None), ("300 at most", 300, None),
     ("I only have 300 for lunch", 300, None), ("I only have 300 rupees", 300, None),
+    ("biryani under 300 from green house", 300, None), ("something under 300 from anywhere", 300, None), ("biryani under 300 extra spicy", 300, None),
+    ("300 ke andar extra teekha", 300, None), ("500 tak from anywhere", 500, None),
     ("डोसा 30 मिनट से पहले चाहिए", None, 30), ("आधे घंटे से पहले खाना चाहिए", None, 30), ("पहले 30 मिनट में डोसा भेजो", None, 30), ("30 minute se pehle chahiye", None, 30),
     ("dosa under three hundred and forty five", 345, None), ("get me a dosa in 40 tops", None, 40), ("deliver in 30 at most", None, 30),
     ("it should not take more than 30 minutes", None, 30), ("I can't wait more than 40 minutes", None, 40), ("don't make me wait longer than 40 min", None, 40),
@@ -217,6 +219,15 @@ def test_no_hindi_food_word_loses_its_allergy():
 
 
 @pytest.mark.parametrize("text,diet", [("मैं शाकाहारी हूँ पर अंडे खाता हूँ", "eggetarian"), ("शाकाहारी खाना, अंडे चलेंगे", "eggetarian"),
-                                       ("एक थाली शाकाहारी और अंडे की बिरयानी", None), ("मैं शाकाहारी हूँ", "veg")])
+                                       ("एक थाली शाकाहारी और अंडे की बिरयानी", None), ("मैं शाकाहारी हूँ", "veg"),
+                                       ("vegetarian hu, ande wala nahi chahiye", "veg"), ("main shakahari hu, ande pasand nahi", "veg"), ("jain hu, ande khata nahi", "jain"),
+                                       ("main vegetarian hu, ande aur meat nahi khata", "veg"), ("ande khata nahi, main shakahari hu", "veg"),
+                                       ("vegetarian hu ande chalenge nahi", "veg"), ("मैं शाकाहारी हूं, अंडा खाता नहीं", "veg")])
 def test_vegetarian_with_eggs_in_hindi(text, diet):
     assert read(text).diet == diet
+
+
+@pytest.mark.parametrize("text,allergens", [("mujhe cheez se allergy hai", ["cheese"]), ("allergic to cheez", ["cheese"]), ("cheez allergy", ["cheese"]),
+                                            ("mujhe kisi bhi cheez se allergy nahi hai", []), ("kisi cheez se allergy hai", [])])
+def test_cheez_is_cheese_or_a_thing(text, allergens):
+    assert read(text).allergens == allergens

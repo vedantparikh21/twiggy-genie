@@ -362,7 +362,8 @@ def test_a_restaurant_that_does_not_exist_is_named(genie):  # noqa: F811
     events = genie("order from Spice House 7", [("search_restaurants", {"query": "Spice House 7"})], "Sorry, I could not find it: that place does not exist.")
     assert "To be clear" not in said(events)
     for honest, needs_help in (("Here are some spicy dishes with no peanuts from other places.", True), ("I left out dishes that are not veg.", True),
-                               ("Unable to find Spice House 7.", False), ("Spice House 7 is unavailable.", False), ("Spice House 7 yahan nahi hai.", False)):
+                               ("Unable to find Spice House 7.", False), ("Spice House 7 is unavailable.", False), ("Spice House 7 yahan nahi hai.", False),
+                               ("There is no Spice House 7 in Bengaluru.", False), ("We don't have Spice House 7.", False), ("I couldn't locate Spice House 7.", False)):
         events = genie("order from Spice House 7", [("search_restaurants", {"query": "Spice House 7"})], honest)
         assert ("there is no restaurant called" in said(events)) == needs_help, honest
 
@@ -377,7 +378,7 @@ def test_a_change_that_did_not_happen_is_not_claimed(genie):  # noqa: F811
         assert "your cart has not changed" in said(genie("one more thing", false)), false
     for true in ("I picked the Mysore Masala Dosa for you.", "I picked it because it is the spiciest dish under your limit.", "Yes, I selected it because it has no peanuts.",
                  "I added 1 x Mysore Masala Dosa for you earlier, Rs 343.", "I've updated your budget to Rs 400.",
-                 "I've changed the time to 45 minutes.", "I've picked three desserts you can choose from: Gulab Jamun, Rasmalai and Brownie."):
+                 "I've changed the time to 45 minutes.", "You now have one Mysore Masala Dosa in your cart.", "Your dosa is added. Say yes to order.", "I've picked three desserts you can choose from: Gulab Jamun, Rasmalai and Brownie."):
         assert "has not changed" not in said(genie("tell me", true)), true
     assert "has not changed" not in said(genie("make it two", [("add_to_cart", {"dish_id": "D0001", "quantity": 2, "mode": "set"})], "I changed it to two. Say yes to order."))
 
