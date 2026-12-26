@@ -1,5 +1,6 @@
 """What is there, what is not, and in which language: the voice test of 26 December, turned into tests."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -281,3 +282,127 @@ def test_results_say_which_city_they_are_for(make_user):
     for query in ("khichdi", "pizza", "Spice House 7"):
         assert search.search(user, query=query).city == "Mumbai"
     assert search.menu(user, "Dosa Point 38").city == "Mumbai"
+
+
+# ---------------------------------------------------------------- only what they asked for (voice test of 26 December, evening)
+
+def shown(user, text):
+    answer = options.answer(user, text, wish.read(text), wish.language(text))
+    return [d["name"].split(" (")[0] for g in answer[1] for d in g["dishes"]] if answer else None
+
+
+@pytest.mark.parametrize("text", [
+    "sirf dosa dikhao", "show me only dosas", "just show me the available dosas", "which dosas are available", "सिर्फ डोसा दिखाओ", "dosa options",
+    "sabse Sasta wala dosa kaun sa hai ya to Ek kam karo kaun se kaun se Dosa Mein Mujhe Hai options Mein vah pahle batao", "सबसे सस्ता डोसा कौन सा है"])
+def test_only_dosas(make_user, text):
+    names = shown(make_user(diet="eggetarian", allergens=["shellfish"], city="Mumbai"), text)
+    assert len(names) >= 3 and set(names) == {"Masala Dosa", "Mysore Masala Dosa"}
+
+
+@pytest.mark.parametrize("text", [
+    "एक काम करो सिर्फ साउथ इंडियन में ऑप्शंस दिखाओ", "अरे सिर्फ साउथ इंडियन में दिखाओ क्या क्या अवेलेबल है", "Show me only South Indian options",
+    "Sirf South Indian ke options dikhao", "सिर्फ़ South Indian के ऑप्शन दिखाओ"])
+def test_only_south_indian(make_user, text):
+    user = make_user(diet="eggetarian", allergens=["shellfish"], city="Mumbai")
+    _, groups = options.answer(user, text, wish.read(text), wish.language(text))
+    assert [g["name"] for g in groups] == ["South Indian"] and len(groups[0]["dishes"]) >= 5
+
+
+def test_the_cheapest_comes_first(make_user):
+    text = "which is the cheapest biryani?"
+    prices = [d["price"] for g in options.answer(make_user(city="Mumbai"), text, wish.read(text), "English")[1] for d in g["dishes"]]
+    assert len(prices) > 3 and prices == sorted(prices)
+
+
+@pytest.mark.parametrize("text", [
+    "sirf gujarati dikhao", "सिर्फ गुजराती दिखाओ", "show me gujarati options", "gujarati khana dikhao", "ढोकला दिखाओ", "show me poha", "show me mughlai", "jhinga dikhao",
+    "show me my cart", "मेरा कार्ट दिखाओ", "show me the total", "show me my past orders", "ट्रैक करके दिखाओ", "mera khana kahan hai dikhao", "show me what I ordered",
+    "show me my profile", "koi offer dikhao", "dikhao mat, order kar do", "I don't like the menu",
+    "sabse sasta dosa kar do", "get me the cheapest dosa", "menu se ek masala dosa de do", "मेनू से एक मसाला डोसा दे दो", "order masala dosa from the menu",
+    "menu dekh liya, ek masala dosa kar do", "sabse sasta dosa kya hai order kar do", "show me chinese and south indian", "show me biryani above 300", "show me the price", "price dikhao", "show me again"])
+def test_a_list_of_everything_never_stands_in_for_an_answer(make_user, text):
+    assert shown(make_user(city="Mumbai"), text) is None
+
+
+def test_asking_for_the_menu_shows_it(make_user):
+    for text in ("Mujhe menu mil sakta hai kya", "menu", "menu dikhao", "मेन्यू दिखा दीजिए", "menu de do", "kuch dikhao", "show me food under 300", "show me something spicy",
+                 "बोल भाई क्या क्या मिलेगा", "show me veg options", "aapka menu dikhao", "aapka menu kya hai", "आपका मेन्यू दिखाओ", "ज़रा मेन्यू दिखाओ",
+                 "accha options dikhao", "अच्छे ऑप्शन दिखाओ", "show me the entire menu", "yummy options", "शाकाहारी ऑप्शन दिखाओ", "eggless options"):
+        assert len(set(shown(make_user(city="Mumbai"), text))) > 4, text
+
+
+def test_anda_biryani_is_egg_biryani(make_user):
+    assert set(shown(make_user(diet="nonveg", city="Mumbai"), "anda biryani dikhao")) == {"Egg Biryani"}
+
+
+@pytest.mark.parametrize("text", ["सी फूड दिखाओ", "सी-फूड दिखाओ", "sea food dikhao"])
+def test_seafood_in_two_words(make_user, text):
+    groups = options.answer(make_user(diet="nonveg", city="Mumbai"), text, wish.read(text), "Hindi")[1]
+    assert [g["name"] for g in groups] == ["Seafood"]
+
+
+def test_see_all_asks_a_question_that_works(make_user):
+    """Each cuisine in the list carries a "See all" question, in the language of the chat."""
+    for city in catalog().city_centres:
+        user = make_user(diet="nonveg", city=city)
+        for language in ("English", "Hinglish", "Hindi"):
+            for group in options.answer(user, "what is available?", wish.Wish(), language)[1]:
+                all_of_it = [d for g in options.answer(user, group["see"], wish.read(group["see"]), language)[1] for d in g["dishes"]]
+                assert all_of_it and {catalog().restaurants[catalog().dishes[d["dish_id"]].restaurant_id].cuisine for d in all_of_it} == {group["name"]}
+
+
+def test_every_dish_has_its_picture():
+    pictures = {p.stem for p in Path("web/dishes").glob("*.svg")}
+    assert pictures == {d.name.split(" (")[0].lower().replace(" ", "-") for d in catalog().dishes.values()}
+
+
+def test_a_restaurant_that_does_not_exist_is_named(genie):  # noqa: F811
+    events = genie("order from Spice House 7", [("search_restaurants", {"query": "Spice House 7"})], "Which restaurant or dish would you like instead?")
+    assert "there is no restaurant called Spice House 7 in Bengaluru" in said(events)
+    events = genie("order from Spice House 7", [("search_restaurants", {"query": "Spice House 7"})], "Sorry, I could not find it: that place does not exist.")
+    assert "To be clear" not in said(events)
+    for honest, needs_help in (("Here are some spicy dishes with no peanuts from other places.", True), ("I left out dishes that are not veg.", True),
+                               ("Unable to find Spice House 7.", False), ("Spice House 7 is unavailable.", False), ("Spice House 7 yahan nahi hai.", False)):
+        events = genie("order from Spice House 7", [("search_restaurants", {"query": "Spice House 7"})], honest)
+        assert ("there is no restaurant called" in said(events)) == needs_help, honest
+
+
+def test_a_change_that_did_not_happen_is_not_claimed(genie):  # noqa: F811
+    genie("a dosa please", [("add_to_cart", {"dish_id": "D0001"})], "One dosa. Say yes to order.")
+    assert "your cart has not changed. It has 1 x Mysore Masala Dosa" in said(genie("one more thing", "I added a second Mysore Masala Dosa."))
+    assert "your cart has not changed" in said(genie("one more thing", "Idli Sambar chun liya hai."))
+    for false in ("Done, your cart now has 2 Mysore Masala Dosas.", "Updated to 2 plates.", "Sure! Added another Mysore Masala Dosa to your cart.", "Removed the dosa.",
+                  "I've just removed the dosa.", "Dosa removed.", "I've gone ahead and added one more dosa.", "Your cart now contains 2 dosas.",
+                  "डोसा हटा दिया है।", "मैंने एक और डोसा जोड़ दिया है।", "The dosa has been removed from your cart.", "I have cleared your cart.", "Swapped! You now have Idli Sambar."):
+        assert "your cart has not changed" in said(genie("one more thing", false)), false
+    for true in ("I picked the Mysore Masala Dosa for you.", "I picked it because it is the spiciest dish under your limit.", "Yes, I selected it because it has no peanuts.",
+                 "I added 1 x Mysore Masala Dosa for you earlier, Rs 343.", "I've updated your budget to Rs 400.",
+                 "I've changed the time to 45 minutes.", "I've picked three desserts you can choose from: Gulab Jamun, Rasmalai and Brownie."):
+        assert "has not changed" not in said(genie("tell me", true)), true
+    assert "has not changed" not in said(genie("make it two", [("add_to_cart", {"dish_id": "D0001", "quantity": 2, "mode": "set"})], "I changed it to two. Say yes to order."))
+
+
+def test_hindi_letters_are_spelled_as_people_speak():
+    assert romanise("कौन सी बिरयानी चाहिए? बोल दीजिए।").startswith("kaun si biryani chahiye? bol d")
+
+
+def test_which_one_is_about_the_dishes_just_shown(genie):  # noqa: F811
+    for first, then in (("Show me only South Indian options", "which one is the cheapest?"), ("sirf dosa dikhao", "sabse sasta wala dikhao"), ("Show me only Street Food options", "show me the spicy one")):
+        assert cards(genie(first))
+        genie(then, "The first one.")
+        assert genie.script.seen, then  # Genie reads it: it knows what was on the screen
+
+
+def test_sweets_in_hindi(make_user):
+    for text in ("meethe mein kya milega", "मीठे में क्या मिलेगा", "मिठाई दिखाओ"):
+        assert {g["name"] for g in options.answer(make_user(diet="nonveg", city="Delhi"), text, wish.read(text), "Hindi")[1]} == {"Desserts"}, text
+
+
+def test_every_tile_and_see_all_button_gets_cards(make_user):
+    for city in ("Mumbai", "Delhi", "Bengaluru", "Pune", "Hyderabad", "Chennai"):
+        for diet in ("jain", "nonveg"):
+            user = make_user(diet=diet, city=city)
+            for tile in options.shelf(user)["tiles"]:
+                for language in ("English", "Hinglish", "Hindi"):
+                    text = options._SAYS[language]["see"].format(what=tile["cuisine"])
+                    assert (options.answer(user, text, wish.read(text), language) or ("", []))[1], (city, diet, text)

@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import accounts, agent, contract, orders, reminders
+from . import accounts, agent, contract, options, orders, reminders
 from .api import current_token, current_user, limit, logged_in_user
 from .catalog import catalog
 from .db import User
@@ -42,7 +42,8 @@ async def chat(body: Message, request: Request, token: str = Depends(current_tok
 
 @router.get("/chat")
 def history(user: User = Depends(current_user)):
-    return {"messages": agent.load_chat(user)["messages"], "cart": orders.view_cart(user)}
+    contract.end_friend_order(user)
+    return {"messages": agent.load_chat(user)["messages"], "cart": orders.view_cart(user), "shelf": options.shelf(user)}
 
 
 @router.post("/reminders/check")

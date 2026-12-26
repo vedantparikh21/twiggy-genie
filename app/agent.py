@@ -19,7 +19,7 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from starlette.concurrency import run_in_threadpool
 
-from . import basic, contract, llm, night, options, orders, reminders, search, wish
+from . import auth, basic, contract, llm, night, options, orders, reminders, search, wish
 from .catalog import catalog
 from .db import Chat, Session
 from .hindi import has_devanagari, romanise, to_latin
@@ -29,6 +29,7 @@ REVIEW = "review my order"  # what the cart panel's button sends; needs no model
 CONFIRM = "confirm this receipt"  # what the receipt's button sends
 BRING = "bring my cart here"  # what the button after a move to another city sends
 PICK = re.compile(r"pick (D\d{4}) x (\d{1,2})")  # what tapping a dish card sends
+FRIEND = "it is for a friend"  # what the button under a dish that their own diet blocks sends
 KEPT_FROM_MODEL = ("approved_total", "start_new_order")  # consent, and forgetting the user's limits
 HISTORY = 12  # messages the model sees
 
@@ -186,6 +187,7 @@ def _state(user, chat: dict) -> str:
     past = orders.list_orders(user, limit=10)
     lines = [
         f"City: {user.city}. Diet: {rules['diet']}. Allergies: {', '.join(rules['excluded_allergens'] + rules['unverifiable_allergens']) or 'none'}.",
+        *(["This order is for a friend, so any dish that fits the diet above is fine, also if the user does not eat it."] if rules["for_friend"] else []),
         *([f"Taste: {user.taste}"] if user.taste else []),
         f"Limits for this order: total {'Rs ' + str(rules['max_total']) if rules['max_total'] else 'none said'}, "
         f"delivery {str(rules['max_eta_minutes']) + ' min' if rules['max_eta_minutes'] else 'none said'}. The server enforces all of these.",
@@ -226,6 +228,7 @@ class Turn:
         self.waiting: dict | None = None  # an add refused because the cart was from another restaurant
         self.proposed: list[str] = []  # dishes Genie wanted to add instead of what was asked
         self.missing = ""  # why a search came back empty
+        self.no_place = ""  # the restaurant they named does not exist here
         self.unsafe: list[str] = []  # what is sold here, but blocked completely by the allergy or the diet
 
     async def call(self, name: str, /, **args) -> tuple[bool, dict | str]:
@@ -243,6 +246,7 @@ class Turn:
             return ok, data
         if name in ("search_restaurants", "get_menu"):
             found = data["notes"] if "notes" in data else [] if data["dishes"] else [_for_model(name, data)]
+            self.no_place = next((n.split(". ")[0] + "." for n in found if n.startswith("There is no restaurant called")), self.no_place)
             self.unsafe += [n for n in found if n.startswith("All ") and n not in self.unsafe]
         if shown := _options(name, data):
             self.chat["shown"] = shown[:12]
@@ -286,10 +290,14 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     offer = (pending or {}).get("offer")  # dishes for the new city: a yes puts them in the cart, it never orders
     accepts = text.strip().lower() == BRING or offer and pending.get("typed_yes", True) and wish.is_yes(text)
     replaces, swap, cards = (pending or {}).get("replaces"), None, []
-    pending = None if offer else pending
+    treat = (pending or {}).get("friend")  # what they asked for when only their own diet was in the way
+    spoken = (pending or {}).get("language") or wish.language(treat or "").split()[0]
+    for_friend = text.strip().lower() == FRIEND or treat and wish.is_for_a_friend(text)
+    pending = None if offer or treat else pending
     nothing_added = False  # did Genie claim a pick that is not in the cart?
     typed_yes = True  # may a bare "yes" answer this turn? Decided before any fixed hint is added
     reminder = wanted = ""
+    asks_again = False
     said, usage = "", {"model": "rules", "tokens_in": 0, "tokens_out": 0, "llm_calls": 0}
 
     transport = httpx2.ASGITransport(app=app)
@@ -303,7 +311,14 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                 text, said, swap = await _pick(turn, user, chat, tapped[1], min(max(int(tapped[2]), 1), 20))
                 if swap:
                     yield {"type": "offer", "label": swap["replaces"]}
-            elif text.strip().lower() == REVIEW or not pending and wish.orders_by_name(text):
+                elif not turn.changed and (dish := catalog().dishes.get(tapped[1])):
+                    wanted = f"{dish.name} from {catalog().restaurants[dish.restaurant_id].name}"  # an old card for a friend: the question is asked again below
+            elif for_friend and treat and await run_in_threadpool(_is_a_person, token):
+                rules, limits = await run_in_threadpool(contract.for_friend, user)
+                yield {"type": "contract", "contract": contract.describe(rules, limits).model_dump()}
+                wanted, text = treat, options.FRIEND[spoken][1]
+                said, cards = await run_in_threadpool(options.treat, user, treat, spoken)
+            elif text.strip().lower() in (REVIEW, FRIEND) or not pending and wish.orders_by_name(text):
                 ok, data = await turn.call("preview_order")
                 said = basic.verdict(ok, data, "Here is your order") if ok else "Your cart is empty. What are you hungry for?"
             elif text.strip().lower() == CONFIRM and not pending:
@@ -321,9 +336,13 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     if before and clauses["max_eta_minutes"] > before:  # "why 45 minutes?" does not loosen a limit
                         del clauses["max_eta_minutes"]
                 if clauses:
-                    rules, limits = await run_in_threadpool(lambda: contract.remember(user, user_said=True, **clauses))
+                    rules, limits = await run_in_threadpool(lambda: contract.remember(user, user_said=True, about_friend=wish.mentions_a_friend(text), **clauses))
                     yield {"type": "contract", "contract": contract.describe(rules, limits).model_dump()}
-                reminder, wanted = await run_in_threadpool(_remind, user, chat, text)
+                if treat and wish.mentions_a_friend(text) and not (wish.asks_for_more(text) or basic.wanted_words(text) or basic.cuisine_in(text)):
+                    wanted, asks_again = treat, True  # "for my friend, she is allergic to dairy": pinned above, now the question again
+                    said = options.FRIEND[spoken][4 if not await run_in_threadpool(options.for_a_friend, user, treat) else 5 if clauses else 6]
+                else:
+                    reminder, wanted = await run_in_threadpool(_remind, user, chat, text)
                 if reminder:
                     yield {"type": "reminders"}
                     yield {"type": "text", "delta": reminder + "\n"}
@@ -336,6 +355,8 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     problems = "; ".join(c["detail"] for c in turn.preview["checks"] if not c["passed"] and c["severity"] != "warning")
                     said = "Nothing is ordered yet: your receipt is still waiting. Say yes to order it." if typed_yes else \
                         "Nothing is ordered yet" + (f", and your receipt needs a change: {problems}." if problems else ".") + _how_to_order(turn.preview)
+            elif said:  # answered above
+                pass
             elif wanted and (found := await run_in_threadpool(
                     options.answer, user, wanted, wished, _language(chat, wanted), " ".join(m["content"] for m in chat["messages"][-6:]))):
                 said, cards = found
@@ -403,6 +424,9 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             fix = " (To be clear: no kitchen here sells drinks.)"
                             said += fix
                             yield {"type": "text", "delta": fix}
+                        if fix := await run_in_threadpool(_what_is_true, turn, user, said):
+                            said += fix
+                            yield {"type": "text", "delta": fix}
                         if turn.preview:
                             fix = " (To be clear: what is in your cart is not ordered yet.)" if claimed else ""
                             fix += await _not_what_they_asked(turn, user, wanted, said)
@@ -420,6 +444,17 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                 if said:
                     yield {"type": "text", "delta": said}
 
+    if wanted and not (for_friend or turn.changed or turn.preview or turn.cancelled) \
+            and (dish := await run_in_threadpool(options.for_a_friend, user, wanted)) and await run_in_threadpool(_is_a_person, token):
+        key = spoken if asks_again else _language(chat, wanted).split()[0]
+        ask, label, *_ = options.FRIEND[key]
+        ask = "" if asks_again else ask.format(dish=dish)
+        said += ask
+        yield {"type": "text", "delta": ask}
+        yield {"type": "offer", "label": label, "send": FRIEND}
+        chat["pending"] = {"friend": wanted, "language": key}
+    if turn.changed and not turn.preview:  # the friend's food is out again
+        await run_in_threadpool(contract.end_friend_order, user)
     if turn.proposed or nothing_added:
         cards = await run_in_threadpool(options.instead, user, wanted, turn.proposed, said)
     elif turn.found and not (cards or turn.changed or turn.preview or turn.cancelled):  # talked about dishes, added none
@@ -439,6 +474,35 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     chat["messages"] = [*chat["messages"], {"role": "user", "content": text}, {"role": "assistant", "content": f"{reminder} {said}".strip()}]
     await run_in_threadpool(save_chat, user, chat)
     yield {"type": "done", **usage, "tool_calls": turn.calls, "ms": round((time.monotonic() - started) * 1000)}
+
+
+def _is_a_person(token: str) -> bool:
+    """Someone logged in on the website, not an assistant's token."""
+    return auth.user_for_token(token, kind="session") is not None
+
+
+# "I could not find it", "no such restaurant": Genie said itself that the place does not exist.
+_NO_SUCH_PLACE = re.compile(r"\bno (?:\w+ ){0,2}(?:restaurant|place|kitchen|such)\b|(?:\bnot|\bunable|\bcannot|n't) (?:\w+ ){0,3}(?:find|found|exist\w*|available|listed|see|a restaurant|here)\b"
+                            r"|\bunavailable\b|\b(?:nahi|nahin)\b")
+
+
+def _what_is_true(turn: Turn, user, said: str) -> str:
+    """Two things a small model gets wrong: it leaves out that a restaurant does not exist, or it says that it changed the cart when it did not."""
+    fix, t = "", to_latin(said.lower().replace("’", "'"))
+    if turn.no_place and not _NO_SUCH_PLACE.search(t):
+        fix += f" (To be clear: {turn.no_place[0].lower() + turn.no_place[1:]})"
+    lines = orders.view_cart(user).lines if not turn.changed and wish.claims_a_change(said) else []
+    if lines and not any(_describes(t, x) for x in lines):
+        fix += f" (To be clear: your cart has not changed. It has {', '.join(f'{x.quantity} x {x.name}' for x in lines)}.)"
+    return fix
+
+
+def _describes(said: str, line) -> bool:
+    """"I picked the Masala Dosa" is true of a cart that has one, "I added a second" and "2 Masala Dosas" are not."""
+    named = search._words(basic.dish_words(said))
+    amount = re.search(rf"\b(\d+)(?= ?x\b| plates?\b| (?:{'|'.join(map(re.escape, line.name.lower().split()))}))|\bx ?(\d+)\b", said)
+    return bool(named) and named <= search._words(line.name) and (not amount or int(amount[1] or amount[2]) == line.quantity) and not re.search(
+        r"\b(?:second|another|one more|extra|more|two|three|both|aur|swapped|removed|cleared|emptied|changed|updated|replaced|hata|badal)\b|हटा|बदल", said)
 
 
 def _still_asks(rest: str) -> bool:

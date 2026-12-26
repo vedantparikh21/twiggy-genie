@@ -25,6 +25,10 @@ def clock_for(user) -> datetime:
     return current.replace(hour=EVAL_CLOCK_HOUR, minute=0) if user.is_eval else current
 
 
+def clock_text(user) -> str:
+    return clock_for(user).strftime("%I:%M %p").lstrip("0")
+
+
 def within_hours(open_hours: str, when: datetime) -> bool:
     start, end = (int(h) * 60 + int(m) for h, m in (part.split(":") for part in open_hours.split("-")))
     minute = when.hour * 60 + when.minute

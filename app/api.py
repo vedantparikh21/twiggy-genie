@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import accounts, auth, config, moves, orders, schemas, search
+from . import accounts, auth, config, contract, moves, orders, schemas, search
 from .db import Session, User
 
 router = APIRouter(prefix="/api")
@@ -194,7 +194,11 @@ def get_cart(user: User = Depends(current_user)):
 
 @router.post("/cart/items", response_model=schemas.CartOut)
 def cart_items(body: CartItem, user: User = Depends(current_user)):
-    return orders.add_to_cart(user, **body.model_dump())
+    cart = orders.add_to_cart(user, **body.model_dump())
+    if cart.applied_rules.for_friend and body.quantity == 0:
+        contract.end_friend_order(user)
+        return orders.view_cart(user)
+    return cart
 
 
 @router.post("/orders/preview", response_model=schemas.PreviewOut)

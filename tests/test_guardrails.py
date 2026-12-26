@@ -205,7 +205,7 @@ def test_restaurants_can_be_found_by_name(make_user):
                search.search(user, query="rasmalai from Dosa Junction 7").results[0].dishes)
     # A place that does not exist is a question, never a near match.
     missing = search.search(user, query="Spice House 7")
-    assert missing.results == [] and "no restaurant with that name" in missing.notes[0]
+    assert missing.results == [] and "no restaurant called Spice House 7 in Bengaluru" in missing.notes[0]
 
 
 def test_users_cannot_see_each_other(make_user):
@@ -287,6 +287,22 @@ def test_parallel_adds_all_count(make_user):
     assert {x.dish_id for x in orders.view_cart(user).lines} == set(dishes)
 
 
+def test_one_confirmation_at_the_same_moment_makes_one_order(make_user):
+    user = make_user()
+    dish = next(d.id for d in catalog().menus["R001"] if orderable(user, d))
+    orders.add_to_cart(user, dish)
+    receipt = orders.preview_order(user).confirmation_id
+
+    def place(_):
+        try:
+            return orders.place_order(user, receipt).order_id
+        except orders.Refusal:
+            return None
+    with ThreadPoolExecutor(5) as pool:
+        placed = [x for x in pool.map(place, range(5)) if x]
+    assert len(placed) == 1 and [o.order_id for o in orders.list_orders(user)] == placed
+
+
 # ---------- found by the second review
 
 def names(found):
@@ -349,7 +365,7 @@ def test_two_dishes_in_one_search(make_user):
 def test_a_restaurant_is_named_only_by_its_name(make_user):
     user = make_user(diet="nonveg")
     for query in ("masala dosa from Dosa Junction under 300", "2 masala dosa from Dosa Junction"):
-        assert not any("no restaurant with that name" in n for n in search.search(user, query=query).notes)
+        assert not any("no restaurant called" in n for n in search.search(user, query=query).notes)
 
 
 def test_an_allergen_word_that_was_not_understood_is_never_hidden(make_user):

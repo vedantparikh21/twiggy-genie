@@ -22,6 +22,7 @@ MINUTES_PER_KM = 3                              # city traffic, about 20 km/h
 DEFAULT_BUDGET = 500
 LARGE_ORDER_LIMIT = 2000                        # above this we always ask again
 CONFIRMATION_TTL_SECONDS = 300
+FRIEND_HOURS = 2                                # an order "for a friend" that is never placed ends by itself
 MAX_QUANTITY = 20
 EVAL_CLOCK_HOUR = 20                            # test-token and guest users always see 8 PM IST
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"

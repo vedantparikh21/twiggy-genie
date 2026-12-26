@@ -4,7 +4,7 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from app import accounts, agent, api, geo, moves, night, orders, search, wish
+from app import accounts, agent, api, geo, moves, night, options, orders, search, wish
 from app.catalog import catalog
 from app.main import create_app
 
@@ -221,3 +221,42 @@ def test_every_offer_keeps_the_new_users_rules(make_user, monkeypatch):
                     orders.add_to_cart(new, x["dish_id"], x["quantity"])  # raises if closed, unsafe or from two kitchens
                 accounts.update_profile(user.id, accounts.Profile(diet=diet, allergens=allergens, city=city))
                 orders.clear_cart(user)
+
+
+@pytest.mark.parametrize("hour,minute", [(1, 59), (2, 0), (9, 59), (10, 0), (17, 59), (18, 0), (22, 59), (23, 0), (0, 0)])
+def test_every_door_agrees_on_what_is_open(make_user, monkeypatch, hour, minute):
+    """The minutes around opening and closing: search, the option cards, the first screen and the night line all say the same."""
+    now = hour * 60 + minute
+    monkeypatch.setattr(geo, "clock_for", lambda user: datetime(2026, 12, 26, hour, minute, tzinfo=geo.IST))
+    for city in catalog().city_centres:
+        user = make_user(diet="nonveg", city=city)
+        is_open = {r.id for r in catalog().restaurants.values() if r.city == city and r.is_open
+                   and (600 <= now < 1380 if r.open_hours == "10:00-23:00" else now >= 1080 or now < 120)}
+        found = {r.restaurant_id for r in search.search(user, limit=10).results}
+        cards, shelf = options.answer(user, "what can I get?", wish.Wish(), "English"), options.shelf(user)
+        assert found <= is_open and bool(found) == bool(cards[1]) == bool(shelf["tiles"]) == bool(is_open)
+        assert bool(night.answer(user, "I am hungry", wish.Wish(), "English")) == (not is_open)
+        assert ("closed" in shelf["title"]) == (not is_open)
+
+
+def test_a_kitchen_that_closes_before_the_yes_takes_no_order(make_user, monkeypatch):
+    clock = [datetime(2026, 12, 26, 22, 58, tzinfo=geo.IST)]
+    monkeypatch.setattr(geo, "clock_for", lambda user: clock[0])
+    user = make_user(diet="nonveg", city="Pune")
+    dish = next(d for r in search.search(user, limit=10).results for d in r.dishes if catalog().restaurants[r.restaurant_id].open_hours == "10:00-23:00")
+    orders.add_to_cart(user, dish.dish_id)
+    receipt = orders.preview_order(user)
+    clock[0] = clock[0].replace(hour=23, minute=0)
+    with pytest.raises(orders.Refusal):
+        orders.place_order(user, receipt.confirmation_id)
+
+
+def test_the_first_screen_suits_the_hour(make_user, monkeypatch):
+    user = make_user(diet="nonveg", city="Mumbai")
+    leads = {}
+    for hour in (11, 13, 17, 20, 23, 1):
+        at(monkeypatch, hour)
+        shelf = options.shelf(user)
+        leads[hour] = (shelf["title"].split("!")[0].split("?")[0], shelf["tiles"][0]["cuisine"])
+    assert leads == {11: ("Good morning", "South Indian"), 13: ("Lunch time", "Biryani"), 17: ("Snack time", "Street Food"),
+                     20: ("Dinner time", "Biryani"), 23: ("Midnight craving", "Street Food"), 1: ("Midnight craving", "Street Food")}

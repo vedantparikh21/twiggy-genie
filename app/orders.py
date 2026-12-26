@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from . import config, geo, schemas
 from .accounts import cities_in
 from .catalog import catalog
-from .contract import HEALTH, clear_cart, describe, load_cart, pin, remember, rules_for, void_confirmations
+from .contract import HEALTH, clear_cart, describe, is_for_friend, load_cart, own_diet_again, pin, remember, rules_for, void_confirmations
 from .db import Cart, Confirmation, Order, Session, now
 from .guard import allergen_violations, blocked_reasons, diet_violation, named_after
 
@@ -126,7 +126,12 @@ def _checks(user, cart: Cart, view: schemas.CartOut) -> list[schemas.Check]:
     is_open = geo.open_now(restaurant, user) and restaurant.city == user.city
     check("open", is_open, f"{restaurant.name} is {'open and delivers' if is_open else 'not delivering'} in {user.city}")
     bad = [d.name for d in dishes if diet_violation(d, rules.diet)]
-    check("diet", not bad, f"not {rules.diet}: {', '.join(bad)}" if bad else f"every dish is {rules.diet}-safe")
+    if bad or not is_for_friend(said):
+        check("diet", not bad, f"not {rules.diet}: {', '.join(bad)}" if bad else f"every dish is {rules.diet}-safe")
+    elif not_for_me := sorted({d.name for d in dishes if diet_violation(d, user.diet)}):
+        check("diet", False, f"for your friend, not for you: {', '.join(not_for_me)} is not {user.diet}", "warning")
+    else:
+        check("diet", True, f"every dish is {user.diet}-safe, for you and your friend")
     bad = [d.name for d in dishes if allergen_violations(d, rules.allergens) or named_after(d, rules.untracked)]
     check("allergens", not bad, f"unsafe: {', '.join(bad)}" if bad else
           f"free of {', '.join(sorted(rules.allergens))}" if rules.allergens else "no tracked allergies listed")
@@ -163,7 +168,8 @@ def preview_order(user, max_total=None, max_eta_minutes=None, diet=None,
         if not cart.items:
             raise Refusal("EMPTY_CART", "The cart is empty.", "Add a dish first.")
         raised = pin(cart, max_total=max_total, max_eta_minutes=max_eta_minutes,
-                     diet=diet, allergens=exclude_allergens)
+                     diet=diet, allergens=exclude_allergens, own_diet=user.diet)
+        own_diet_again(user, cart)
         if raised:  # remembered as a request, so the follow-up call need not repeat it
             cart.rules = cart.rules | {"asked_raise": raised}
         raised = cart.rules.get("asked_raise", {})

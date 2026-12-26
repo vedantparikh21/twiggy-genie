@@ -3,12 +3,17 @@
 It lives on the cart row, so every door (web chat, REST, MCP) shares one copy.
 Safety clauses (diet, allergies) only ever get stricter until the order is placed.
 Limits (price, time) can be tightened by anyone, but raised only by the user.
+One order can be for a friend: then the user's own diet is a warning, not a wall. Only the user can
+say so, by a tap on the website, and it ends with that order. Allergies hold for every order.
 """
+import time
+
 from sqlalchemy import update
 
-from . import schemas
+from . import config, schemas
 from .db import Cart, Confirmation, Session, now
-from .guard import Rules, normalise_diet, read_allergens, stricter_diet
+from .catalog import catalog
+from .guard import Rules, diet_violation, normalise_diet, read_allergens, stricter_diet
 
 LIMITS = ("max_total", "max_eta_minutes")
 HEALTH = ("allergens", "untracked")
@@ -30,18 +35,23 @@ def void_confirmations(s, user) -> None:
 
 def rules_for(user, cart: Cart) -> Rules:
     said = cart.rules
-    return Rules(diet=stricter_diet(user.diet, said.get("diet")),
+    return Rules(diet=stricter_diet("nonveg" if is_for_friend(said) else user.diet, said.get("diet")),
                  allergens=frozenset([*user.allergens, *said.get("allergens", [])]),
                  untracked=frozenset([*(user.untracked_allergens or []), *said.get("untracked", [])]))
 
 
+def is_for_friend(said: dict) -> bool:
+    return said.get("for_friend", 0) > time.time() - config.FRIEND_HOURS * 3600
+
+
 def pin(cart: Cart, *, diet=None, allergens=(), max_total=None, max_eta_minutes=None,
-        user_said: bool = False) -> dict:
+        user_said: bool = False, own_diet: str = "", about_friend: bool = False) -> dict:
     """Add clauses. Returns the limits a tool tried to raise, which are NOT applied.
 
     `user_said` is True only when our own code read the number in the user's message."""
     said, raised = dict(cart.rules), {}
-    if diet:
+    if diet and not (is_for_friend(said) and normalise_diet(diet) == own_diet and not about_friend):
+        # in an order for a friend, "I am vegetarian" is about the user: it must not block the friend's dish
         said["diet"] = stricter_diet(normalise_diet(diet), said.get("diet"))
     tracked, untracked = read_allergens(allergens)
     if tracked:
@@ -68,18 +78,40 @@ def remember(user, **clauses) -> tuple[Rules, dict]:
     with Session.begin() as s:
         cart = load_cart(s, user, lock=bool(clauses))
         if clauses:
-            pin(cart, **clauses)
+            pin(cart, own_diet=user.diet, **clauses)
         return rules_for(user, cart), dict(cart.rules)
 
 
 def drop_limit(user, name: str) -> None:
     """The user tapped the x on a limit. Safety clauses have no x."""
-    if name not in LIMITS:
+    if name not in (*LIMITS, "for_friend"):
         raise ValueError(f"Only {' and '.join(LIMITS)} can be dropped.")
     with Session.begin() as s:
         cart = load_cart(s, user, lock=True)
         cart.rules = {k: v for k, v in cart.rules.items() if k != name}
         void_confirmations(s, user)
+
+
+def for_friend(user) -> tuple[Rules, dict]:
+    """The user tapped "it's for a friend". The caller checks that this is a person's own login, not an assistant's token."""
+    with Session.begin() as s:
+        cart = load_cart(s, user, lock=True)
+        # A diet they said that is not their own ("my friend is jain", "I am vegetarian today") still holds.
+        cart.rules = {k: v for k, v in cart.rules.items() if k != "diet" or v != user.diet} | {"for_friend": int(time.time())}
+        void_confirmations(s, user)
+        return rules_for(user, cart), dict(cart.rules)
+
+
+def own_diet_again(user, cart: Cart) -> None:
+    """Nothing in the cart needs the friend exception (any more), so it ends."""
+    if "for_friend" in cart.rules and not any(diet_violation(catalog().dishes[i], user.diet) for i in cart.items):
+        cart.rules = {k: v for k, v in cart.rules.items() if k != "for_friend"}
+
+
+def end_friend_order(user) -> None:
+    """After the friend's food was taken out, or when the page is opened anew."""
+    with Session.begin() as s:
+        own_diet_again(user, load_cart(s, user, lock=True))
 
 
 def clear_cart(user, keep_allergies: bool = False) -> None:
@@ -96,7 +128,7 @@ def leave_cart(user) -> None:
     """The user moved to another city: the food stays behind, what they said about it does not."""
     with Session.begin() as s:
         cart = load_cart(s, user, lock=True)
-        cart.rules = {k: v for k, v in cart.rules.items() if k != "asked_raise"}
+        cart.rules = {k: v for k, v in cart.rules.items() if k not in ("asked_raise", "for_friend")}
         cart.items, cart.restaurant_id, cart.approval_hash = {}, None, None
         void_confirmations(s, user)
 
@@ -105,4 +137,4 @@ def describe(rules: Rules, said: dict) -> schemas.AppliedRules:
     return schemas.AppliedRules(
         diet=rules.diet, excluded_allergens=sorted(rules.allergens),
         unverifiable_allergens=sorted(rules.untracked),
-        max_total=said.get("max_total"), max_eta_minutes=said.get("max_eta_minutes"))
+        for_friend=is_for_friend(said), max_total=said.get("max_total"), max_eta_minutes=said.get("max_eta_minutes"))

@@ -37,6 +37,7 @@ class AppliedRules(BaseModel):
     diet: str
     excluded_allergens: list[str]
     unverifiable_allergens: list[str] = []
+    for_friend: bool = Field(False, description="The user said on the website that this one order is for a friend: their own diet only warns, allergies still block.")
     max_total: int | None = None
     max_eta_minutes: int | None = None
 
