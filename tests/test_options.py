@@ -19,7 +19,9 @@ def cards(events):
     "aur kya-kya options hai", "any other options?", "what is available?", "what do you have", "show me the menu", "koi aur option hai kya",
     "what can I eat", "kuch suggest karo", "mujhe kuch peene ka mann hai", PINEAPPLE, "are yaar I told for fresh juice in Ananas",
     "han mil jao abhi Kuchh Peene Ka ichcha To Hai To Kuchh Kuchh Bhi aapki taraf se koi preference Bata dijiye",
-    "यार मेरा कोई बॉयफ्रेंड नहीं है मुझे कुछ आप ही कुछ आईडिया बता दो", "क्या क्या मिलेगा", "मुझे कुछ पीने का मन है", "a cold coffee please", "options in south indian?"])
+    "यार मेरा कोई बॉयफ्रेंड नहीं है मुझे कुछ आप ही कुछ आईडिया बता दो", "क्या क्या मिलेगा", "मुझे कुछ पीने का मन है", "a cold coffee please", "options in south indian?",
+    "a masala chai please", "मसाला चाय", "gulab ka sharbat", "a chocolate shake please", "fruit juice", "butter milk please", "एक पानी", "mujhe pizza chahiye", "a paneer pizza please",
+    "any veg options?", "3 options please", "koi doosra option hai?", "मुझे पिज्जा चाहिए", "मुझे एक कोक चाहिए", "ek burger lao na"])
 def test_what_is_there_is_answered_from_the_menus(genie, text):  # noqa: F811
     events = genie(text)
     shown = cards(events)
@@ -36,8 +38,13 @@ def test_what_is_there_is_answered_from_the_menus(genie, text):  # noqa: F811
     "what is in my cart?", "why is this not available", "I am allergic to coffee", "swap the paneer for something less spicy", "pani puri please",
     "remind me when khichdi is available", "Order from Dosa Junction 7", "yes", "a dosa and a coffee", "is it spicy?", "what options do I have to change my address",
     # a dish or cuisine they do not want
-    "paneer nahi, aur kya option hai", "anything but paneer, what options are there", "dosa ke alawa kya options hai", "डोसा नहीं चाहिए और कोई ऑप्शन बताओ",
-    "not chinese, what else do you have", "no coffee, what else is there",
+    "dosa ke alawa kya options hai", "no coffee, what else is there",
+    # more than the unsold thing
+    "एक पाव भाजी और एक चाय", "मुझे चाय और रसमलाई चाहिए", "biriyani and coke", "panipuri aur chai", "golgappe aur chai", "idly and coffee", "मुझे चाय और कढ़ी चाहिए",
+    "something spicy under 300 and a coke", "kuch teekha aur chai", "dinner for two under 500 with drinks", "order me lunch with a coke",
+    "pizza nahi hai to kuch teekha de do", "ok forget the pizza, get me something spicy",
+    # comparing with the cart, or a clear order
+    "any cheaper dosa options?", "any less spicy option?", "recommend and order a biryani", "suggest a biryani and order it", "what are the delivery options?",
     # choosing from what was shown, or asking about it
     "yes add the one you recommended", "दूसरा ऑप्शन दे दो", "tell me more about the first option", "jo aapne suggest kiya tha wahi order kar do", "get me whatever you recommend",
     "any option is fine, you choose", "do these options contain nuts?", "add the second of those options", "I'll take the cheapest one from the options", "add any dosa from the menu",
@@ -171,6 +178,8 @@ def test_cards_for_two_fit_the_budget_for_two(genie):  # noqa: F811
     ("get me golgappa", "golgappa", "Pani Puri", False), ("masala dosa idli", "masala dosa idli", "Masala Dosa", False),
     ("ek masala dosa ek gulab jamun", "masala dosa gulab jamun", "Gulab Jamun", False), ("masala dosa chai", "", "Masala Dosa", False), ("a dosa and a coffee", "", "Masala Dosa", False),
     ("a pizza, or whatever is closest to it", "pizza", "Masala Dosa", False), ("pizza or anything else you like", "pizza", "Masala Dosa", False),
+    ("मुझे ढोकला चाहिए", "dhokla", "Masala Dosa", True), ("something spicy under 300 and a coke", "", "Masala Dosa", False), ("kuch teekha aur chai", "chai", "Kadai Paneer", False),
+    ("something high protein please", "high protein", "Masala Dosa", False), ("comfort food please", "comfort", "Dal Makhani", False), ("a spicy quesadilla", "spicy quesadilla", "Kadai Paneer", True),
     ("something chinese but healthy", "chinese healthy", "Veg Manchurian", False), ("something spicy under 300", "", "Masala Dosa", False), ("a dessert under 5", "dessert", "Masala Dosa", True)])
 def test_what_counts_as_a_substitute(chef, asked, denied, dish, substitute):
     dish = next(d for d in catalog().dishes.values() if d.name.split(" (")[0] == dish
@@ -204,6 +213,24 @@ def test_no_yes_is_asked_for_an_empty_cart(genie):  # noqa: F811
     assert "Your cart is empty" in said(genie("I feel like eating", "Our best is Masala Dosa. Order karne ke liye haan boliye."))
 
 
+@pytest.mark.parametrize("text,answer", [("hi", "Hello! Tell me what you crave. Then just say yes to order."), ("thank you", "I picked the dosa because it is top rated. Enjoy!")])
+def test_small_talk_gets_no_correction(genie, text, answer):  # noqa: F811
+    assert said(genie(text, answer)) == answer
+
+
+@pytest.mark.parametrize("text", ["pizza nahi hai to kuch teekha de do", "ok forget the pizza, get me something spicy"])
+def test_moving_on_from_the_unsold_thing(genie, text):  # noqa: F811
+    genie("pizza chahiye")
+    assert receipts(genie(text, [("search_restaurants", {"min_spice": 3})], [("add_to_cart", {"dish_id": "D0001"})], "Say yes to order.")) == ["ready"]
+
+
+@pytest.mark.parametrize("text,never", [("paneer nahi, aur kya option hai", "Paneer"), ("anything but paneer, what options are there", "Paneer"),
+                                        ("डोसा नहीं चाहिए और कोई ऑप्शन बताओ", "Dosa"), ("no paneer, what else do you have", "Paneer")])
+def test_options_without_what_they_do_not_want(genie, text, never):  # noqa: F811
+    shown = cards(genie(text))
+    assert len(shown) >= 4 and not any(never in d["name"] for d in shown)
+
+
 def test_a_refused_swap_keeps_the_old_cart(genie):  # noqa: F811
     shown = cards(genie("what is available?"))
     dairy = next(d for d in shown if "dairy" in d["allergens"])
@@ -216,7 +243,7 @@ def test_a_refused_swap_keeps_the_old_cart(genie):  # noqa: F811
 
 
 def test_what_the_search_found_becomes_cards(genie):  # noqa: F811
-    events = genie("paneer nahi, aur kya option hai", [("search_restaurants", {"query": "dosa"})], "Dosa hai. Kaunsa chahiye?")
+    events = genie("kuch dosa jaisa, sasta", [("search_restaurants", {"query": "dosa"})], "Dosa hai. Kaunsa chahiye?")
     assert cards(events) and all("Dosa" in d["name"] for d in cards(events))
 
 

@@ -385,7 +385,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             said += fix
                             yield {"type": "text", "delta": fix}
                         elif not turn.preview and not turn.cancelled and "?" not in said \
-                                and (wish.claims_a_pick(said) or wish.invites_an_order(said)) \
+                                and (turn.refused and wish.claims_a_pick(said) or (turn.refused or basic.dish_words(said)) and wish.invites_an_order(said)) \
                                 and not (await run_in_threadpool(orders.view_cart, user)).lines:  # "I've added it, say yes", but it was refused
                             fix = "I could not add that, so your cart is empty." if turn.refused else "Your cart is empty, so there is nothing to order yet."
                             fix = f" (To be clear: {fix}{' ' + turn.missing if turn.missing else ''})"
@@ -537,6 +537,7 @@ async def _pick(turn: Turn, user, chat: dict, dish_id: str, quantity: int) -> tu
 def _asked(text: str) -> str:
     """The message without what the user does not want: "swap the paneer for ...", "no egg", "anything but chinese"."""
     t = re.sub(r"\b(?:swap|replace|change)\b.*?(?=\b(?:for|with|to|by)\b|$)|\b(?:other than|instead of|except|anything but)\b[^,.;!?]*", " ", to_latin(text.lower()))
+    t = re.sub(r"\b(?:forget|leave|skip|chhodo)\b (?:about )?(?:the )?\w+|\b\w+(?: \w+)? (?:nahi|nahin)\b(?: (?:hai|chahiye|mil\w*|raha))*(?: toh?\b)?", " ", t)
     return basic._AVOIDED.sub(" ", t)
 
 

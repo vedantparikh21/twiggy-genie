@@ -8,7 +8,7 @@ from . import basic, geo, night, search, wish
 from .catalog import catalog
 from .contract import remember
 from .guard import blocked_reasons
-from .hindi import to_latin
+from .hindi import has_devanagari, romanise, to_latin
 
 # No menu in the dataset has a drink.
 _DRINK = (r"\b(?:drinks?|beverages?|juices?|lassi|chai|tea|coffee|sharbath?|sherbet|(?:milk ?)?shakes?|smoothies?|sodas?|cola|coke|pepsi"
@@ -27,9 +27,13 @@ _NOT_MINE = re.compile(
     r"\b(?:cancel\w*|track\w*|status|remove|delete|hata\w*|refund|cart|swap|replace|change|badal\w*|allerg\w*|address|city|why|kyon|kyun?|remind\w*|ping|notify|pay\w*)\b")
 _ACTS_OR_REFERS = re.compile(
     r"\b(?:add|make (?:it|that|them)|just (?:order|get|give)|place|take|i'?ll have|suggested|recommended|(?:suggest|recommend) kiya|whatever|your (?:suggestion|recommendation)s?"
+    r"|cheaper|sast[aei]|less|milder|faster|quicker|(?:and|then|aur) order|order (?:the|a)|delivery"
     r"|first|second|third|last|pehl[aei]|(?<!koi )(?:doosr[aei]|dusr[aei])|teesr[aei]|cheapest|options? \d|these|those|this|that|them|fine|choose|contains?"
     r"|(?:my|mer[aei]) order|order (?:mein|me|kiya|kya)|maine|isme\w*|in (?:the|my|it|a)|hot[aei]|hua)\b")
-_NOT = re.compile(r"\b(?:no|not|nahi|nahin|mat|without|except|but|other than|avoid|bina|alawa|instead)\b|n't\b")
+_NOT = re.compile(r"\b(?:forget|leave|skip|chhodo|no|not|nahi|nahin|mat|without|except|but|other than|avoid|bina|alawa|instead)\b|n't\b")
+_MEAL = re.compile(r"\b(?:lunch|dinner|breakfast|meal|food|khana|nashta|snacks?)\b")
+# How food should be, not what it is: a search for one of these finds no dish name, and that is no refusal.
+_KIND_OF_FOOD = set("high protein comfort halka halki light heavy filling homely tasty fresh simple warm quick hearty nashta naashta snack".split())
 _ANYTHING = re.compile(r"\b(?:whatever|anything|closest|nearest|similar|kuch bhi|koi bhi|up to you|you choose|surprise me)\b")
 _PARTS = re.compile(r"\b(?:or|and|with|plus|aur|ya|ek|a|an|one|two|three|\d+)\b|[,&+;.!?]")
 
@@ -52,14 +56,22 @@ def unsold(text: str) -> tuple[str, str, str]:
     return food, kind, ", ".join(rest)
 
 
+def _alike(a: str, b: str) -> bool:
+    return len(a) > 3 and difflib.SequenceMatcher(None, a, b).ratio() >= .75
+
+
 def is_substitute(user, asked: str, denied: set[str], dish_id: str) -> bool:
     """They named a food that is not to be had, and this dish is something else. `asked`: the message without what they
     do not want. `denied`: words of searches that found nothing."""
     dish = catalog().dishes.get(dish_id)
     if not dish or _ANYTHING.search(asked):
         return False
-    named, _, asked = search._named_restaurants(asked, user.city)
-    if any(r.id == dish.restaurant_id for r in named) or not (unsold(asked)[0] or denied & search._words(asked)):
+    named, _, asked = search._named_restaurants(romanise(asked).lower(), user.city)
+    denied = denied - _KIND_OF_FOOD
+
+    def is_denied(text):
+        return any(w in denied or any(_alike(w, x) for x in denied) for w in search._words(text) - _KIND_OF_FOOD)
+    if any(r.id == dish.restaurant_id for r in named) or not (unsold(asked)[0] or is_denied(asked)):
         return False
     rest = re.sub(r"\b(?:gol ?gappa|puchka|gup ?chup)s?\b", "pani puri", unsold(asked)[2])
     base, have = search._words(_base(dish.name)), search._have(dish_id)
@@ -69,8 +81,9 @@ def is_substitute(user, asked: str, denied: set[str], dish_id: str) -> bool:
         words, tokens = search._words(basic.wanted_words(part)), re.findall(r"[a-z]{2,}", part)
         spelled = tokens + ["".join(tokens[i:i + 2]) for i in range(len(tokens) - 1)]  # "ras malai", "panipuri", "idly"
         names = [*(w for w in base if len(w) > 3), "".join(re.findall(r"[a-z]+", _base(dish.name).lower()))]
-        if words and words <= have or base <= search._words(part) or any(
-                len(s) > 3 and difflib.SequenceMatcher(None, s, n).ratio() >= .75 for s in spelled for n in names):
+        taste = wish.read(part)  # "something spicy and a coke": the spicy dish is what they asked for
+        if words and words <= have or base <= search._words(part) or any(_alike(s, n) for s in spelled for n in names) \
+                or (taste.min_spice or taste.max_spice or _MEAL.search(part)) and not is_denied(part):
             return False
     return True
 
@@ -157,13 +170,17 @@ def answer(user, text: str, wished: wish.Wish, language: str, before: str = "") 
     t = _plain(text)
     named, similar, left = search._named_restaurants(t, user.city)
     food, kind, rest = unsold(left)
+    taste = wish.read(rest)
+    # Code says "not sold here" only if that is all they asked for. One word it does not know, and Genie reads the message.
+    gone = food and not (search._words(rest) - {"hungry", "thirsty", "cup", "glas", "bottle"} or has_devanagari(rest) or basic.cuisine_in(rest)
+                         or taste.min_spice or taste.max_spice or _MEAL.search(rest) or _NOT.search(left) or wish.sets_quantity(t))
+    skip, rest = search._unwanted(rest)  # "paneer nahi, aur kya hai?"
     words, cuisine = search._words(basic.wanted_words(rest)), basic.cuisine_in(rest)
-    gone = food and not (words or cuisine or _NOT.search(left) or wish.sets_quantity(t))
-    asks = _ASKS.search(t) and not _ACTS_OR_REFERS.search(t) and not ((words or cuisine or food) and _NOT.search(left))
+    asks = _ASKS.search(t) and not _ACTS_OR_REFERS.search(t) and not (food or (words or cuisine) and _NOT.search(rest))
     if _NOT_MINE.search(t) or similar and not named or not (gone or asks) or wished.allergens and remember(user)[0].untracked:
         return None  # an allergy that no menu tracks needs a word about it, not a list
     says = _SAYS[language.split()[0]]
-    dishes = _open_dishes(user, named, plates(text))
+    dishes = [d for d in _open_dishes(user, named, plates(text)) if not any(s <= search._have(d.id) for s in skip)]
     if not dishes:
         asleep = None if named or kind == "food" else night.answer(user, "something to eat", wish.Wish(), language)
         return (asleep, []) if asleep else None

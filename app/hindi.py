@@ -29,10 +29,16 @@ _WORDS = {
     "मसाला": "masala", "चावल": "rice", "गुलाब": "gulab", "जामुन": "jamun", "चाट": "chaat", "मटन": "mutton", "वड़ा": "vada",
     "कॉफी": "coffee", "कॉफ़ी": "coffee", "चाय": "chai", "जूस": "juice", "लस्सी": "lassi", "शरबत": "sharbat", "पानी": "pani", "पुरी": "puri", "पूरी": "puri",
     "पीने": "peene", "पीना": "peena", "ड्रिंक": "drink", "ड्रिंक्स": "drinks", "शेक": "shake", "सोडा": "soda",
+    "पाव": "pav", "भाजी": "bhaji", "रसमलाई": "rasmalai", "ब्राउनी": "brownie", "थाली": "thali", "खिचड़ी": "khichdi", "नूडल्स": "noodles", "पराठा": "paratha",
+    "भेल": "bhel", "दाल": "dal", "दाबेली": "dabeli", "रोल": "roll", "छोले": "chole", "भटूरे": "bhature", "उपमा": "upma", "राजमा": "rajma",
+    # often asked for, sold nowhere here
+    "पिज्जा": "pizza", "पिज़्ज़ा": "pizza", "पिज़्ज़ा": "pizza", "पिज़्ज़ा": "pizza", "बर्गर": "burger", "पास्ता": "pasta", "सैंडविच": "sandwich", "मोमो": "momo", "मोमोज": "momos",
+    "मोमोज़": "momos", "मोमोस": "momos", "केक": "cake", "आइसक्रीम": "icecream", "कोक": "coke", "पेप्सी": "pepsi", "कोला": "cola", "छाछ": "chaas", "सूप": "soup",
+    "सुशी": "sushi", "कुल्फी": "kulfi", "जलेबी": "jalebi", "कचौरी": "kachori",
     # "what else is there?"
     "ऑप्शन": "option", "ऑप्शंस": "options", "ऑप्शन्स": "options", "विकल्प": "options", "आईडिया": "idea", "आइडिया": "idea", "मेन्यू": "menu", "मेनू": "menu",
     "बता": "bata", "बताओ": "batao", "बताइए": "bataiye", "दिखा": "dikha", "दिखाओ": "dikhao", "मिलेगा": "milega", "मिलता": "milta",
-    "मेरा": "mera", "मेरी": "meri", "मेरे": "mere", "मैंने": "maine", "ऑर्डर": "order", "में": "mein", "पहला": "pehla", "पहली": "pehli",
+    "मेरा": "mera", "मेरी": "meri", "मेरे": "mere", "मैंने": "maine", "पहला": "pehla", "पहली": "pehli",
     "दूसरा": "doosra", "दूसरी": "doosri", "तीसरा": "teesra", "तीसरी": "teesri", "अलावा": "alawa",
     "उपलब्ध": "available", "अवेलेबल": "available", "सुझाव": "suggestion", "कौन": "kaun",
 }

@@ -67,7 +67,7 @@ a dessert in the cart. Two rules came out of that:
   user, inside their limits. It only shows, so reading a message too widely costs a list, never a wrong order. A tap adds the
   dish, and the receipt still needs a yes.
 - **A substitute is offered, never added.** When a search for the dish they named found nothing, `agent.py` refuses to add
-  anything else. The user sees it as a card and chooses.
+  anything else. The user sees it as a card and chooses. If the message holds one word code does not know, Genie reads it.
 
 The reply follows the letters of the last message. If a model still answers a Hinglish message in Devanagari, code spells it in
 English letters. Hindi is read aloud only where the browser has a Hindi voice; elsewhere that box is switched off.
