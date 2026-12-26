@@ -268,3 +268,8 @@ def test_the_answer_keeps_the_language_of_the_question(visitor):
 def test_a_diet_that_only_a_model_named_does_not_hide_the_question(visitor, diet):
     first = visitor()("chicken biryani please", [("search_restaurants", {"query": "chicken biryani", "diet": diet})], "I left it out.")
     assert offers(first)  # seen on the live site: the model said "veg" for a Jain user
+
+
+def test_the_question_is_not_asked_twice(visitor):
+    first = visitor()("chicken biryani please", LEFT_OUT, "That is not Jain. Is it a treat for a friend? 🤝")
+    assert offers(first) and said(first).count("🤝") == 1

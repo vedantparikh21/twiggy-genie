@@ -453,9 +453,9 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
             and (dish := await run_in_threadpool(options.for_a_friend, user, wanted)) and await run_in_threadpool(_is_a_person, token):
         key = spoken if asks_again else _language(chat, wanted).split()[0]
         ask, label, *_ = options.FRIEND[key]
-        ask = "" if asks_again else f"\n{options.FRIEND[key][6]}" if wish.mentions_a_friend(wanted) else ask.format(dish=dish)
+        ask = "" if asks_again or "🤝" in said else f"\n{options.FRIEND[key][6]}" if wish.mentions_a_friend(wanted) else ask.format(dish=dish)
         said += ask
-        yield {"type": "text", "delta": ask}
+        yield {"type": "text", "delta": ask}  # a model that saw the question before sometimes writes it itself
         yield {"type": "offer", "label": label, "send": FRIEND}
         chat["pending"] = {"friend": wanted, "language": key}
     if turn.changed and not turn.preview:  # the friend's food is out again
