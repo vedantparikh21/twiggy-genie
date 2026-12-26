@@ -40,9 +40,13 @@ def test_a_playful_line_when_every_kitchen_is_asleep(make_user, monkeypatch, hou
     assert all(x in said for x in has) and len(said) < 220
 
 
-@pytest.mark.parametrize("text", ["track my order", "cancel my order", "is khichdi spicy?", "order from Spice House 7", "thanks", "kuch meetha"])
+@pytest.mark.parametrize("text", [
+    "track my order", "cancel my order", "is khichdi spicy?", "order from Spice House 7", "thanks", "mera order kab aayega", "when will my food arrive",
+    "मेरा ऑर्डर कैंसल करो", "dosa nahi chahiye", "I don't want the vada pav", "drop the vada pav", "make it two vada pav", "I am vegetarian",
+    "I am allergic to peanuts", "I am not hungry", "thanks, the dosa was great", "kuch nahi", "anything but chinese", "no chinese please, I am hungry",
+    "kuch meetha", "khichdi from Dosa Junction 98"])  # no dessert kitchen in Mumbai, and no khichdi at that one
 def test_the_line_is_only_for_a_wish_it_can_answer(make_user, monkeypatch, text):
-    at(monkeypatch, 3)  # Mumbai has no dessert kitchen, so no hour can be promised for "kuch meetha"
+    at(monkeypatch, 3)
     assert night.answer(make_user(diet="nonveg", city="Mumbai"), text, wish.read(text), wish.language(text)) is None
 
 
@@ -53,10 +57,20 @@ def test_the_named_kitchen_really_sells_the_dish_and_opens_then(make_user, monke
         for dish in ("dosa", "khichdi", "biryani", "paneer tikka", "dal makhani"):
             said = night.answer(user, dish, wish.read(dish), "English")
             if said:
+                assert dish in said
                 place = next(r for r in catalog().restaurants.values() if f": {r.name} wakes up at {geo.opening_time(r)}," in said)
                 at(monkeypatch, int(place.open_hours[:2]))
                 assert any(h.restaurant_id == place.id for h in search.search(user, query=f"{dish} {place.name.lower()}").results)
                 at(monkeypatch, 3)
+
+
+def test_the_kitchen_suits_the_whole_wish(make_user, monkeypatch):
+    at(monkeypatch, 3)
+    for city in catalog().city_centres:
+        user = make_user(diet="jain", city=city)
+        if said := night.answer(user, "kuch spicy chahiye", wish.read("kuch spicy chahiye"), "English"):
+            place = next(r for r in catalog().restaurants.values() if f": {r.name} wakes up" in said)
+            assert any(d.spice_level >= 3 and d.jain_friendly for d in catalog().menus[place.id])
 
 
 def test_no_line_while_something_is_open(make_user, monkeypatch):
@@ -69,6 +83,12 @@ def test_at_night_genie_offers_a_ping_and_keeps_the_allergy(chat, monkeypatch):
     said = chat.say("I want khichdi, I am allergic to peanuts")
     assert "only one awake" in said and "offer_reminder" in said
     assert chat.cart()["applied_rules"]["excluded_allergens"] == ["peanut"]
+
+
+@pytest.mark.parametrize("text", ["khichdi under 60", "I want khichdi, I am allergic to sesame", "I want khichdi, I am allergic to peanut and fish"])
+def test_no_kitchen_is_promised_that_breaks_a_limit_or_hides_an_unknown_allergy(chat, monkeypatch, text):
+    at(monkeypatch, 3)
+    assert "only one awake" not in chat.say(text)
 
 
 def test_a_new_city_offers_the_same_dish_and_asks_first(chat):
@@ -90,6 +110,35 @@ def test_the_wish_survives_two_moves(chat):
     assert "2 x Vada Pav" in chat.move("Delhi")["moved"]["text"]
     chat.say("yes")
     assert [(city_of(x["dish_id"]), x["quantity"]) for x in chat.cart()["lines"]] == [("Delhi", 2)]
+
+
+def test_a_diet_said_for_an_order_holds_for_its_offer(chat):
+    chat.move("Bengaluru")
+    chat.say("I am jain, one medu vada"), chat.say("yes")  # placing it clears the diet from the contract
+    chat.move("Delhi")
+    assert "Vada Pav" not in chat.get("/api/chat").json()["messages"][-1]["content"]
+
+
+def test_two_dishes_with_one_match_are_added_up(chat):
+    chat.move("Chennai")
+    for dish, quantity in (("D0276", 1), ("D0278", 2)):
+        chat.post("/api/cart/items", json={"dish_id": dish, "quantity": quantity}).raise_for_status()
+    text = chat.move("Delhi")["moved"]["text"]
+    chat.say("yes")
+    cart = chat.cart()
+    assert sum(x["quantity"] for x in cart["lines"]) == 3 and f"Rs {cart['total']} " in text
+
+
+def test_a_price_limit_finds_the_cheaper_size(chat, monkeypatch):
+    at(monkeypatch, 20)
+    chat.post("/api/cart/items", json={"dish_id": "D1992"}).raise_for_status()
+    chat.say("keep it under 589 rupees")
+    assert "the same: 1 x Veg Thali" in chat.move("Delhi")["moved"]["text"]
+
+
+def test_moving_back_does_not_offer_a_running_order_again(chat):
+    chat.say("vada pav"), chat.say("yes"), chat.move("Pune")
+    assert not chat.move("Mumbai")["moved"]["offer"]
 
 
 def test_something_similar_is_called_similar(chat):

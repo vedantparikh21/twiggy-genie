@@ -21,6 +21,7 @@ _WORDS = {
     "एक": "ek", "दो": "do", "तीन": "teen", "चार": "char",
     # consent
     "हाँ": "haan", "हां": "haan", "जी": "ji", "ठीक": "theek", "कर": "kar", "करो": "karo", "ऑर्डर": "order", "कन्फर्म": "confirm",
+    "कैंसल": "cancel", "कैंसिल": "cancel", "रद्द": "cancel",
     # common dishes, for basic mode
     "बिरयानी": "biryani", "डोसा": "dosa", "चिकन": "chicken", "इडली": "idli", "समोसा": "samosa",
     "मसाला": "masala", "चावल": "rice", "गुलाब": "gulab", "जामुन": "jamun", "चाट": "chaat", "मटन": "mutton", "वड़ा": "vada",

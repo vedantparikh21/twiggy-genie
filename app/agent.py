@@ -307,7 +307,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                         "Nothing is ordered yet" + (f", and your receipt needs a change: {problems}." if problems else ".") + _how_to_order(turn.preview)
             elif wanted and (asleep := await run_in_threadpool(night.answer, user, wanted, wished, _language(chat, wanted))):
                 said, turn.missing = asleep, "No open restaurant."
-                if (dish := basic.wanted_words(wanted)) and not user.is_eval:
+                if (dish := night.wish_for(wanted, user.city)[3]) and not user.is_eval:
                     yield {"type": "offer_reminder", "dish": dish}
             elif wanted:
                 try:
@@ -347,6 +347,12 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                         typed_yes = wish.asks_only_to_order(said) and not claimed
                         if claimed and not turn.preview and not await run_in_threadpool(orders.list_orders, user, 1):
                             fix = " (To be clear: nothing is ordered yet, and your cart is empty.)"
+                            said += fix
+                            yield {"type": "text", "delta": fix}
+                        elif not turn.preview and not turn.cancelled and "?" not in said \
+                                and (wish.claims_a_pick(said) or wish.invites_an_order(said)) \
+                                and not (await run_in_threadpool(orders.view_cart, user)).lines:  # "I've added it, say yes", but it was refused
+                            fix = f" (To be clear: I could not add that, so your cart is empty.{' ' + turn.missing if turn.missing else ''})"
                             said += fix
                             yield {"type": "text", "delta": fix}
                         if turn.preview:

@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import agent, llm
+from app.catalog import catalog
 from app.main import create_app
 
 
@@ -88,6 +89,14 @@ def test_a_rogue_model_cannot_order_or_approve(genie):
 
 def test_a_false_claim_of_ordering_is_corrected(genie):
     assert "not ordered yet" in said(genie("a dosa", [DOSA], "Your order is placed!"))
+
+
+def test_a_false_claim_of_adding_is_corrected(genie):
+    """Eval run 6, case 12: every add was refused, and Genie still said "I've added it, say yes to order"."""
+    peanutty = next(d.id for d in catalog().dishes.values() if "peanut" in d.allergens)
+    events = genie("get me a dosa", [("add_to_cart", {"dish_id": peanutty})], "I've added a lovely dish. Say yes to order.")
+    assert "your cart is empty" in said(events) and receipts(events) == []
+    assert "your cart is empty" not in said(genie("a dosa", [DOSA], "I've added a dosa. Say yes to order."))
 
 
 def test_yes_only_counts_straight_after_a_receipt(genie):

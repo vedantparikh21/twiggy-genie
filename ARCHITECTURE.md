@@ -69,7 +69,8 @@ counts as a "yes", and after a ping a typed "yes" no longer orders a receipt tha
 ## Closed kitchens and new cities
 
 When every kitchen in the city is closed, `night.py` answers without a model: a light line in the user's language with the
-kitchen that opens first (the one that sells the dish they named) and the hour. The hour is a fact, so code says it.
+kitchen that opens first and has something that fits the whole wish: dish, diet, allergies, price, spice. The hour is a fact,
+so code says it. It is default-deny too: one word that is not about wanting food ("when", "cancel", "nahi") and Genie answers.
 
 Every restaurant delivers only in its own city; search, add and preview each check it. When a user changes city, `moves.py`
 leaves the cart behind but keeps the contract, and looks for one open kitchen in the new city that covers most of the old

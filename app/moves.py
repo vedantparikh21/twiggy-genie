@@ -4,10 +4,10 @@ import re
 
 from sqlalchemy import select
 
-from . import agent, contract, geo, orders, reminders, search
+from . import agent, config, contract, geo, orders, reminders, search
 from .catalog import catalog
 from .db import Reminder, Session
-from .guard import blocked_reasons
+from .guard import blocked_reasons, diet_violation
 
 _SIZES = {"veg", "special", "regular", "large", "combo"}
 _KIN = {"biryani": "rice", "khichdi": "rice"}  # no biryani here? A rice dish is the closest thing
@@ -17,7 +17,7 @@ def _plain(name: str) -> str:
     return re.sub(r"\s*\(.*\)$", "", name)
 
 
-def _closest(old, menu, rules):
+def _closest(old, menu, rules, cheapest: bool = False):
     """(how close, dish): 2 is the same dish, 1 shares a word with it ("Paneer Biryani" and "Paneer Tikka")."""
     words, found = search._words(_plain(old.name)) - _SIZES, []
     words |= {_KIN[w] for w in words if w in _KIN}
@@ -26,7 +26,8 @@ def _closest(old, menu, rules):
         same = _plain(d.name) == _plain(old.name)
         if not (same or shared) or old.veg_type == "veg" != d.veg_type or blocked_reasons(d, rules):
             continue
-        found.append((2 if same else 1, shared, d.name == old.name, -abs(d.price - old.price), d.id, d))
+        found.append((2 if same else 1, shared, d.name == old.name and not cheapest,
+                      -d.price if cheapest else -abs(d.price - old.price), d.id, d))
     return (max(found)[0], max(found)[-1]) if found else (0, None)
 
 
@@ -36,23 +37,29 @@ def _best_kitchen(user, wanted: list[tuple], rules, said: dict, open_only: bool 
     for r in catalog().restaurants.values():
         if r.city != user.city or not r.is_open or open_only and not geo.open_now(r, user):
             continue
-        matches = [(*_closest(old, catalog().menus[r.id], rules), old, quantity) for old, quantity in wanted]
-        kept = [(close, d, old, quantity) for close, d, old, quantity in matches if d]
-        if not kept:
+        travel, limit = geo.travel_minutes(r, user), said.get("max_total", float("inf"))
+        menu = [d for d in catalog().menus[r.id] if travel + d.prep_minutes <= said.get("max_eta_minutes", float("inf"))]
+        for cheapest in (False, True):  # the size and price they had; if that breaks their price limit, the cheapest
+            matches = [(*_closest(old, [d for d in menu if d.price * q <= limit], rules, cheapest), old, q) for old, q in wanted]
+            kept = [match for match in matches if match[1]]
+            total = sum(d.price * q for _, d, _, q in kept)
+            if total <= limit:
+                break
+        if not kept or total > limit:
             continue
-        travel = geo.travel_minutes(r, user)
-        total, eta = sum(d.price * q for _, d, _, q in kept), travel + max(d.prep_minutes for _, d, _, _ in kept)
-        if total > said.get("max_total", total) or eta > said.get("max_eta_minutes", eta):
-            continue
+        eta = travel + max(d.prep_minutes for _, d, _, _ in kept)
         score = (sum(close for close, *_ in kept), -travel, r.rating)
         if best is None or score > best[0]:
             best = score, r, kept, total, eta
     return best
 
 
-def _offer(user, wanted: list[tuple]) -> tuple[str, list[dict]]:
+def _offer(user, wanted: list[tuple], ordered: bool) -> tuple[str, list[dict]]:
     """What to say about the old dishes, and what to put in the cart if the answer is yes."""
     rules, said = contract.remember(user)
+    if ordered:  # placing it cleared the diet said for it, so keep to the strictest diet that all its dishes fit
+        rules = rules.tighten(diet=next(x for x in ("jain", "veg", "eggetarian", "nonveg")
+                                        if not any(diet_violation(old, x) for old, _ in wanted)))
     names = " and ".join(dict.fromkeys(_plain(old.name) for old, _ in wanted))
     best = _best_kitchen(user, wanted, rules, said)
     if best is None:
@@ -66,7 +73,12 @@ def _offer(user, wanted: list[tuple]) -> tuple[str, list[dict]]:
     text = f"{r.name} here has {', and '.join(parts)}, for Rs {total} in about {eta} min."
     if missing := [_plain(old.name) for old, _ in wanted if old not in [x[2] for x in kept]]:
         text += f" No match there for {', '.join(missing)}."
-    return f"{text} Shall I put it in your cart?", [{"dish_id": d.id, "quantity": q} for _, d, _, q in kept]
+    amounts = {}  # two old dishes can have the same match here
+    for _, d, _, q in kept:
+        amounts[d.id] = amounts.get(d.id, 0) + q
+    if max(amounts.values()) > config.MAX_QUANTITY:
+        return f"{r.name} here has something like it, but I can add at most {config.MAX_QUANTITY} of one dish. What would you like?", []
+    return f"{text} Shall I put it in your cart?", [{"dish_id": x, "quantity": q} for x, q in amounts.items()]
 
 
 def _drop_reminders(user) -> list[str]:
@@ -93,18 +105,20 @@ def moved(before, after, cart) -> dict:
     for o in running:
         text.append(f"Your order from {o.restaurant_name} is still going to {o.delivery_address.removesuffix(' (default)')}."
                     + (" Cancel it below if you no longer need it." if o.status != "OUT_FOR_DELIVERY" else ""))
-    unanswered = (chat["pending"] or {}).get("offer") or []  # moved twice in a row: the wish is still the same
-    wanted = wanted or [(dishes[x["dish_id"]], x["quantity"]) for x in unanswered] or [(dishes[x.dish_id], x.quantity) for o in running[:1] for x in o.lines]
+    if (pending := chat["pending"] or {}).get("offer") and not pending.get("ordered"):  # moved twice in a row: the same wish
+        wanted = wanted or [(dishes[x["dish_id"]], x["quantity"]) for x in pending["offer"]]
+    ordered = not wanted and bool(running)
+    wanted = wanted or [(dishes[x.dish_id], x.quantity) for o in running[:1] for x in o.lines]
     if before.address and not after.address:
         text.append(f"I will deliver to the city centre until you add your {after.city} address in your profile.")
     if gone := _drop_reminders(after):
         text.append(f"I stopped watching for {', '.join(gone)}: no kitchen here sells it.")
     offer = []
     if wanted:
-        said, offer = _offer(after, wanted)
+        said, offer = _offer(after, wanted, ordered)
         text.append(said)
     chat["messages"] = [*chat["messages"], {"role": "assistant", "content": " ".join(text)}]
-    chat["shown"], chat["pending"] = [], {"offer": offer} if offer else None  # an old receipt must not stay armed
+    chat["shown"], chat["pending"] = [], {"offer": offer, "ordered": ordered} if offer else None  # an old receipt must not stay armed
     agent.save_chat(after, chat)
     return {"text": " ".join(text), "offer": bool(offer),
             "can_cancel": [{"order_id": o.order_id, "restaurant_name": o.restaurant_name} for o in running if o.status != "OUT_FOR_DELIVERY"]}
