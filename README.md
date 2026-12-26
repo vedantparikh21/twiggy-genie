@@ -14,6 +14,8 @@ a receipt with a ✓ or ✗ for every clause, and nothing is ordered until you s
 Try "what can I get right now?", or speak in English, Hinglish or Hindi (Chrome and Edge). The chat says in plain words which tools
 Genie used. To see the raw calls and the model, tick "Show the raw tool calls" under "Connect an assistant".
 
+**Bonus features, live:** voice in and out, Hinglish and Hindi, and tiles on the first screen that follow the time of day.
+
 ## Get a test token
 
 ```bash
@@ -118,7 +120,12 @@ python evals/run.py --base-url http://localhost:8000 --label my-run   # run agai
 ## Behaviour worth knowing
 
 - **Test-token and guest users always see 8 PM IST**, so results do not depend on when you try it and the 12
-  evening-only restaurants are open. Signed-up users get the real time. `is_open: false` is closed for everyone.
+  evening-only restaurants are open. Signed-up users get the real Indian time from the server's clock, never the clock of their own device. `is_open: false` is closed for everyone.
+- **Ordering for a friend.** A dish outside your own diet is always refused first. On the website Genie then asks if it is a treat for a
+  friend. One tap opens that one order, and the receipt says "for your friend, not for you". Allergies still block. An assistant's token
+  or a test token cannot do this: over MCP the diet has no exception.
+- "Show me only dosas", "sirf South Indian dikhao" or "which is the cheapest biryani?" is answered with cards from the menus, without a model.
+- The 46 dish pictures are our own drawings (small SVG files), so there is no licence to worry about. They are not allergen information.
 - Delivery time = prep time + 3 minutes per km. Without an address, the city centre is used.
 - An allergy the menu data does not track (sesame, fish) is never silently accepted: you are told, and asked.
 - Tastes ("not too spicy") are not allergies. They only change which dishes come first. When a word could be either, it is an allergy.

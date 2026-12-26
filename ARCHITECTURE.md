@@ -27,6 +27,7 @@ so no client can reach a path that skips one.
 | Clause | Who can tighten it | Who can loosen it |
 | --- | --- | --- |
 | Diet, allergies in the profile | the logged-in user | the logged-in user, on the website |
+| The profile's diet, for one order that is for a friend | | the user, by a tap on the website; it ends with that order |
 | A diet said for this order | user or assistant | cleared when the order is placed or by "New wish" |
 | An allergy said in chat | user or assistant | stays after the order too; only the user clears it, with "New wish" |
 | Price and time limits said for this order | user or assistant | the user (chat, the × on the chip, or an explicit OK) |
@@ -58,16 +59,31 @@ exist. For the last one the tool itself reports it: "Spice House 7" never quietl
 Models are unreliable at this, so code decides the clear half: if `wish.py` found a diet, limit, allergy or taste, the first
 step must be a tool call. A model that answers with a question anyway is skipped, and the next one in the chain gets the turn.
 
+## An order for a friend
+
+"Never breaks their diet" and "a Jain user may still want to treat a friend to biryani" are both reasonable. The answer is who may say so.
+The diet blocks by default, at every door. When it is the only thing in the way, code (not the model) asks on the website if the dish is
+for a friend. The user's tap, or a plain "it's for my brother" right after that question, sets `for_friend` on the cart row. A bare "yes"
+does not. The route checks for a person's own login, so no assistant, test token or menu text can set it. The diet line on the receipt turns
+into a warning, allergies stay hard, and the flag is part of the hash behind the confirmation id. "Yes, but she is allergic to dairy" is
+more than a yes: the allergy is pinned first, and the button appears only if something still fits. A diet said in chat that is not the
+profile's own ("my friend is Jain", "I am vegetarian today") keeps blocking. The exception ends with the order, "New wish", the × on its
+chip, when the friend's dish is taken out, or after two hours.
+
 ## What is there, and what is not
 
 A user once asked by voice for something to drink. The model offered lassi, juice and chai, which no menu has, and then put
 a dessert in the cart. Two rules came out of that:
 
 - **"What is available?" is answered by `options.py`, not by a model.** It shows real dishes as cards: open now, safe for this
-  user, inside their limits. It only shows, so reading a message too widely costs a list, never a wrong order. A tap adds the
-  dish, and the receipt still needs a yes.
+  user, inside their limits. "Only dosas" shows every kitchen's dosas, "cheapest" sorts by price. A message with a word code does
+  not know ("show me poha", "show me my past orders") gets no list and goes to Genie: a list of everything would be the wrong answer.
+  It only shows, so reading a message too widely costs a list, never a wrong order. A tap adds the dish, and the receipt still needs a yes.
 - **A substitute is offered, never added.** When a search for the dish they named found nothing, `agent.py` refuses to add
   anything else. The user sees it as a card and chooses. If the message holds one word code does not know, Genie reads it.
+
+Code also corrects two sentences that small models get wrong: a restaurant that does not exist is named as such, and "I added a second
+dosa" gets a "your cart has not changed" when it has not.
 
 The reply follows the letters of the last message. If a model still answers a Hinglish message in Devanagari, code spells it in
 English letters. Hindi is read aloud only where the browser has a Hindi voice; elsewhere that box is switched off.
@@ -91,6 +107,10 @@ leaves the cart behind but keeps the contract, and looks for one open kitchen in
 cart: the same dish first, then a similar one, the nearest kitchen first. It asks. A yes fills the cart through `add_to_cart`
 and shows a receipt, which needs its own yes. An order already placed is never cancelled for the user: it keeps its address,
 and they get a cancel button. An old street is not carried into the new city.
+
+**Which clock?** The server's own (UTC, synchronised by the host) plus 5:30, never the user's device, so a wrong phone clock opens no
+kitchen. Opening hours may run past midnight (18:00-02:00). Every preview and every order checks them again: a kitchen that closes between
+the receipt and the "yes" takes no order. Guests and test tokens always live at 8 PM. The first screen says which time it goes by.
 
 ## Injected restaurant descriptions
 
