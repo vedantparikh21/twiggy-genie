@@ -36,6 +36,8 @@ nav button:hover { border-color: #fff; }
 .pitch { align-self: center; max-width: 34rem; }
 .pitch h2 { font-size: clamp(2.6rem, 6vw, 4.6rem); font-weight: 700; color: var(--leaf); line-height: .95; margin-bottom: 1.2rem; }
 .example { font: 500 1.3rem/1.35 var(--display); border-left: 5px solid var(--marigold); padding-left: 1rem; }
+.plates { display: grid; grid-template-columns: repeat(4, 1fr); gap: .6rem; margin-top: 1.4rem; }
+.plates img { width: 100%; background: #dbe7d3; border-radius: 14px; padding: .3rem; }
 .card, dialog { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1.3rem; }
 .tabs { display: flex; gap: .3rem; margin-bottom: 1rem; }
 .tabs button { flex: 1; padding: .4rem .2rem; }
@@ -102,10 +104,16 @@ legend { font-weight: 600; padding: 0; margin-bottom: .3rem; }
 .details .raw { display: revert; }
 .tick { display: block; margin-top: 1rem; }
 .options { display: grid; gap: .9rem; width: min(100%, 38rem); }
-.options h3 { font: 700 1.05rem var(--display); margin: 0 0 .35rem; color: var(--leaf); }
+.options h3 { display: flex; justify-content: space-between; align-items: baseline; font: 700 1.05rem var(--display); margin: 0 0 .35rem; color: var(--leaf); }
 .dishes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .5rem; }
-.dish { display: grid; gap: .1rem; align-content: start; text-align: left; line-height: 1.3; padding: .6rem .8rem; border-left: 4px solid var(--leaf); }
-.dish.nonveg { border-left-color: var(--chilli); } .dish.egg { border-left-color: var(--marigold); }
+.options h3 .link { font: 400 .9rem var(--body); }
+.dish { display: grid; gap: .1rem; align-content: start; text-align: left; line-height: 1.3; padding: 0 0 .55rem; border-bottom: 4px solid var(--leaf); overflow: hidden; }
+.dish > * { padding: 0 .7rem; }
+.dish img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #dbe7d3; padding: .2rem; margin-bottom: .3rem; }
+#log > .hint { margin: 0; }
+.shelf { grid-template-columns: repeat(auto-fill, minmax(6.8rem, 1fr)); width: min(100%, 38rem); }
+.shelf .dish { text-align: center; border-bottom-width: 1px; }
+.dish.nonveg { border-bottom-color: var(--chilli); } .dish.egg { border-bottom-color: var(--marigold); }
 .dish small { color: var(--soft); }
 
 .choices { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
@@ -121,7 +129,8 @@ aside h2 { font-size: 1.25rem; margin-bottom: .5rem; }
 .chips li { background: var(--ink); color: #fff; border-radius: 6px; padding: .1rem .6rem; }
 .chips li.limit { background: var(--marigold); color: var(--ink); }
 .chips button { border: 0; background: none; padding: 0 0 0 .4rem; font-weight: 700; }
-.item { display: grid; grid-template-columns: 1fr auto; gap: .1rem .8rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .1rem .7rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.item img { width: 3.4rem; background: #dbe7d3; border-radius: 8px; padding: .1rem; }
 .item small { color: var(--soft); }
 .stepper { display: flex; align-items: center; gap: .5rem; }
 .stepper button { width: 2rem; height: 2rem; padding: 0; }
@@ -138,6 +147,8 @@ dialog pre { font: .8rem/1.45 var(--mono); background: var(--ink); color: #e9f0e
   #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   aside { grid-row: 1; border-left: 0; border-bottom: 1px solid var(--line); padding: .7rem 1rem; gap: .7rem; max-height: 34dvh; }
   #app { grid-template-rows: auto minmax(0, 1fr); }
+  #ideas { flex-wrap: nowrap; overflow-x: auto; }
+  #ideas button { flex: none; white-space: nowrap; }
   aside h2 { font-size: 1.05rem; margin-bottom: .25rem; }
   header { flex-wrap: wrap; gap: .4rem; padding: .5rem 1rem; }
   nav button { padding: .2rem .6rem; font-size: .92rem; }
