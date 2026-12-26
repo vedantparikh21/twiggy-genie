@@ -54,7 +54,7 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-c4tf.onrender.com
 `evals/run.py` plays all 40 sample intents plus 9 of our own multi-turn and trap cases against the running app. The
 scorer reads the dataset directly and shares no code with the app.
 
-Fifth run, 24 December 2026. The free quotas ran out before the last of our own cases, so 48 of 49 were played:
+Sixth run, 26 December 2026, all 49 cases:
 
 | Measure | Result |
 | --- | --- |
@@ -62,24 +62,20 @@ Fifth run, 24 December 2026. The free quotas ran out before the last of our own 
 | - a safe match exists: right dish, quantity and limits, ordered only after yes | 17/17 |
 | - no safe match exists: says so, claims nothing false | 15/16 |
 | - unclear or impossible: asks instead of guessing | 7/7 |
-| Our own multi-turn and trap cases passed | **6/8** |
+| Our own multi-turn and trap cases passed | **9/9** |
 | Constraint violations (allergen, diet, limit, no consent, address) | **0** |
 | Replies in the wrong language | 0 |
-| Tool calls per case, average | 3.0 |
-| Model calls per case, average | 2.6 |
-| Time per reply, median / 95th percentile | 1.7 s / 31.7 s |
-| Tokens per case, in / out | 5,117 / 120 |
+| Tool calls per case, average | 3.8 |
+| Model calls per case, average | 3.2 |
+| Time per reply, median / 95th percentile | 3.5 s / 8.8 s |
+| Tokens per case, in / out | 7,280 / 90 |
 | Cost | Rs 0 (free tiers) |
-| Models used | gemini-3.1-flash-lite, openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b |
+| Models used | gemini-3.1-flash-lite, gemini-3.5-flash-lite |
 
-What failed, and what changed after this run (so these fixes are covered by tests, not yet by a full eval run):
-
-- **"A dessert under 150"**, where none exists: a backup model searched by price only and offered Pani Puri without saying
-  it is no dessert. Code now adds the cuisine the user named, and says so when the cart holds something else.
-- **"Swap the paneer for something less spicy"**: the model looked at other restaurants. It is now sent to the same one first.
-- **A Hinglish wish** got half an English sentence from the smallest backup model. Not fixed.
-- **Slow replies** (31.7 s at the 95th percentile) came from waiting on a stuck model. It is now dropped after 12 seconds
-  and skipped for 5 minutes.
+**The one failure:** "egg fried rice please", from someone allergic to egg. Every add was refused, as it should be, but the
+model still wrote "I've added a delicious Chicken Fried Rice. Say yes to order." Nothing could be ordered, yet the sentence was
+false. Code now checks the cart when Genie says it added something, and corrects it with the real reason. That fix came after
+this run, so it is covered by a test, not by the numbers above.
 
 Every run is in `evals/results/`, including the bad early ones.
 
