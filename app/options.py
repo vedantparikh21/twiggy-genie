@@ -81,10 +81,13 @@ def is_substitute(user, asked: str, denied: set[str], dish_id: str) -> bool:
         return False
     for part in _PARTS.split(rest):
         words, tokens = search._words(basic.wanted_words(part)), re.findall(r"[a-z]{2,}", part)
-        spelled = tokens + ["".join(tokens[i:i + 2]) for i in range(len(tokens) - 1)]  # "ras malai", "panipuri", "idly"
-        names = [*(w for w in base if len(w) > 3), "".join(re.findall(r"[a-z]+", _base(dish.name).lower()))]
+        joined = tokens + ["".join(tokens[i:i + 2]) for i in range(len(tokens) - 1)]  # "ras malai", "panipuri"
+        named = search._words(part)
+        # "idly" is Idli Sambar, but one shared word is not enough: "chicken biryani" is no Butter Chicken
+        spelled = named and all(any(_alike(w, b) for b in base) for w in named) or all(any(_alike(w, b) for w in named) for b in base) \
+            or any(_alike(j, "".join(re.findall(r"[a-z]+", _base(dish.name).lower()))) for j in joined)
         taste = wish.read(part)  # "something spicy and a coke": the spicy dish is what they asked for
-        if words and words <= have or base <= search._words(part) or any(_alike(s, n) for s in spelled for n in names) \
+        if words and words <= have or base <= search._words(part) or spelled \
                 or (taste.min_spice or taste.max_spice or _MEAL.search(part)) and not is_denied(part):
             return False
     return True

@@ -619,15 +619,20 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
     reminded = searched = False
     for step in range(MAX_STEPS):
         reply, held = None, ""
-        async for piece in llm.stream(messages, tools if step < MAX_STEPS - 1 else [], must_act and step == 0 or reminded):
-            if not isinstance(piece, str):
-                reply = piece
-            elif hindi or not (held or has_devanagari(piece)):
-                yield {"type": "text", "delta": piece}
-            else:  # the wrong script: spell it in English letters, whole words at a time
-                *ready, held = re.split(r"(?<=\s)", held + piece)
-                if ready:
-                    yield {"type": "text", "delta": romanise("".join(ready))}
+        try:
+            async for piece in llm.stream(messages, tools if step < MAX_STEPS - 1 else [], must_act and step == 0 or reminded):
+                if not isinstance(piece, str):
+                    reply = piece
+                elif hindi or not (held or has_devanagari(piece)):
+                    yield {"type": "text", "delta": piece}
+                else:  # the wrong script: spell it in English letters, whole words at a time
+                    *ready, held = re.split(r"(?<=\s)", held + piece)
+                    if ready:
+                        yield {"type": "text", "delta": romanise("".join(ready))}
+        except llm.NoModelAvailable:
+            if not reminded:
+                raise
+            return  # no model would add the dish it named; `run_turn` tells the user that the cart is empty
         if held:
             yield {"type": "text", "delta": romanise(held)}
         usage["model"] = reply.model

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app import options, wish
+from app import agent, options, wish
 from app.catalog import catalog
 from app.hindi import has_devanagari, romanise
 from tests.test_genie import client, genie, receipts, said  # noqa: F401  (fixtures)
@@ -181,6 +181,8 @@ def test_cards_for_two_fit_the_budget_for_two(genie):  # noqa: F811
     ("a pizza, or whatever is closest to it", "pizza", "Masala Dosa", False), ("pizza or anything else you like", "pizza", "Masala Dosa", False),
     ("मुझे ढोकला चाहिए", "dhokla", "Masala Dosa", True), ("something spicy under 300 and a coke", "", "Masala Dosa", False), ("kuch teekha aur chai", "chai", "Kadai Paneer", False),
     ("something high protein please", "high protein", "Masala Dosa", False), ("comfort food please", "comfort", "Dal Makhani", False), ("a spicy quesadilla", "spicy quesadilla", "Kadai Paneer", True),
+    ("chicken biryani for two", "chicken biryani", "Butter Chicken", True), ("10 paneer biryanis for the office", "paneer biryani", "Kadai Paneer", True),
+    ("egg fried rice please", "egg fried rice", "Jeera Rice", True), ("kadai panner for the office", "kadai panner", "Kadai Paneer", False), ("masla dosa", "masla", "Masala Dosa", False),
     ("something chinese but healthy", "chinese healthy", "Veg Manchurian", False), ("something spicy under 300", "", "Masala Dosa", False), ("a dessert under 5", "dessert", "Masala Dosa", True)])
 def test_what_counts_as_a_substitute(chef, asked, denied, dish, substitute):
     dish = next(d for d in catalog().dishes.values() if d.name.split(" (")[0] == dish
@@ -208,6 +210,20 @@ def test_remove_this_and_get_that_from_another_kitchen(genie):  # noqa: F811
     events = genie(f"isko hata do aur {name.lower()} kar do", [("add_to_cart", {"dish_id": other})], [("add_to_cart", {"dish_id": "D0001", "quantity": 0, "mode": "set"})],
                    f"{name} add kar diya hai. Order karne ke liye haan boliye.")
     assert [(x["dish_id"], x["quantity"]) for x in genie.cart()["lines"]] == [(other, 1)] and receipts(events)[-1] == "ready"
+
+
+def test_the_correction_comes_even_when_no_model_will_add_the_dish(genie, monkeypatch):  # noqa: F811
+    steps = iter(["No kitchen makes that. I picked Masala Dosa instead. Say yes to order."])
+
+    async def stream(messages, tools, must_act=False):
+        text = next(steps, None)
+        if text is None:
+            raise agent.llm.NoModelAvailable("all resting")
+        yield text
+        yield agent.llm.Reply(text=text, model="fake")
+    monkeypatch.setattr(agent.llm, "stream", stream)
+    events = genie("a dosa like my mother makes")
+    assert "Your cart is empty" in said(events) and "Masala Dosa" in cards(events)[0]["name"]
 
 
 def test_no_yes_is_asked_for_an_empty_cart(genie):  # noqa: F811
