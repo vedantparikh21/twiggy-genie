@@ -19,7 +19,7 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from starlette.concurrency import run_in_threadpool
 
-from . import basic, contract, llm, orders, reminders, search, wish
+from . import basic, contract, llm, night, orders, reminders, search, wish
 from .catalog import catalog
 from .db import Chat, Session
 from .hindi import to_latin
@@ -27,6 +27,7 @@ from .hindi import to_latin
 MAX_STEPS = 6
 REVIEW = "review my order"  # what the cart panel's button sends; needs no model
 CONFIRM = "confirm this receipt"  # what the receipt's button sends
+BRING = "bring my cart here"  # what the button after a move to another city sends
 KEPT_FROM_MODEL = ("approved_total", "start_new_order")  # consent, and forgetting the user's limits
 HISTORY = 12  # messages the model sees
 
@@ -53,6 +54,8 @@ How to order:
 - "Taste" is a preference, never an allergy: pick to suit it, and never warn about it. What they ask for now comes first.
 - If a dish is on no menu in the city, say so kindly and with a light touch of humour, in one sentence, then name the closest dish we do have. Never sound as if it may turn up later.
 - If a dish is only at places that are closed now, say when it opens. The app offers a reminder button by itself.
+- If a note says every restaurant is closed, be playful in one sentence: the kitchens are asleep, and which one wakes up when.
+- You deliver only inside the user's city, shown below. You cannot change their city or address: they do that under Profile.
 - If the receipt is blocked or needs approval, say exactly why and offer one fix.
 
 If nothing fits: say so plainly, give the reason from the notes, and offer the nearest option. Do not add it until the user agrees. Never suggest dropping an allergy or diet.
@@ -167,6 +170,10 @@ def save_chat(user, chat: dict) -> None:
         s.add(row)
 
 
+def _in_city(dish_id: str, city: str) -> bool:
+    return catalog().restaurants[catalog().dishes[dish_id].restaurant_id].city == city
+
+
 def _state(user, chat: dict) -> str:
     """What the model needs to know now, rebuilt from the database every turn."""
     cart = orders.view_cart(user).model_dump()
@@ -180,7 +187,8 @@ def _state(user, chat: dict) -> str:
         f"Cart now: {_cart_text(cart)}",
     ]
     if past:
-        usual = Counter((x.dish_id, x.name, o.restaurant_name) for o in past if o.status != "CANCELLED" for x in o.lines)
+        usual = Counter((x.dish_id, x.name, o.restaurant_name) for o in past if o.status != "CANCELLED"
+                        for x in o.lines if _in_city(x.dish_id, user.city))
         if usual:
             (dish_id, name, place), times = usual.most_common(1)[0]
             lines.append(f"Their usual: {name} ({dish_id}) from {place}, ordered {times} time(s).")
@@ -250,6 +258,9 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     pending, chat["pending"] = chat["pending"], None  # a "yes" only counts straight after a receipt
     if pending:  # stored at once: if this turn breaks, a later "ok" must not find the old receipt armed
         await run_in_threadpool(save_chat, user, chat)
+    offer = (pending or {}).get("offer")  # dishes for the new city: a yes puts them in the cart, it never orders
+    accepts = text.strip().lower() == BRING or offer and pending.get("typed_yes", True) and wish.is_yes(text)
+    pending = None if offer else pending
     typed_yes = True  # may a bare "yes" answer this turn? Decided before any fixed hint is added
     reminder = wanted = ""
     said, usage = "", {"model": "rules", "tokens_in": 0, "tokens_out": 0, "llm_calls": 0}
@@ -259,7 +270,9 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
     async with httpx2.AsyncClient(transport=transport, base_url="http://genie", headers=headers) as http:
         async with Client(streamable_http_client("http://genie/mcp", http_client=http)) as mcp:
             turn = Turn(mcp, chat)
-            if text.strip().lower() == REVIEW or not pending and wish.orders_by_name(text):
+            if accepts:
+                said = await _bring(turn, offer or [])
+            elif text.strip().lower() == REVIEW or not pending and wish.orders_by_name(text):
                 ok, data = await turn.call("preview_order")
                 said = basic.verdict(ok, data, "Here is your order") if ok else "Your cart is empty. What are you hungry for?"
             elif text.strip().lower() == CONFIRM and not pending:
@@ -292,6 +305,10 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     problems = "; ".join(c["detail"] for c in turn.preview["checks"] if not c["passed"] and c["severity"] != "warning")
                     said = "Nothing is ordered yet: your receipt is still waiting. Say yes to order it." if typed_yes else \
                         "Nothing is ordered yet" + (f", and your receipt needs a change: {problems}." if problems else ".") + _how_to_order(turn.preview)
+            elif wanted and (asleep := await run_in_threadpool(night.answer, user, wanted, wished, _language(chat, wanted))):
+                said, turn.missing = asleep, "No open restaurant."
+                if (dish := basic.wanted_words(wanted)) and not user.is_eval:
+                    yield {"type": "offer_reminder", "dish": dish}
             elif wanted:
                 try:
                     async for event in _think(turn, user, chat, wanted, usage, wished):
@@ -423,6 +440,21 @@ def _how_to_order(preview: dict) -> str:
     return f' (To order this as it is, Rs {preview["cart"]["total"]}, tap the receipt or say "place the order".)'
 
 
+def _language(chat: dict, text: str) -> str:
+    return wish.language(text, next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), ""))
+
+
+async def _bring(turn: Turn, offer: list[dict]) -> str:
+    """Yes to the dishes offered after a move. It fills the cart and shows the receipt; ordering still takes its own yes."""
+    for dish in offer:
+        ok, data = await turn.call("add_to_cart", **dish, mode="set")
+        if not ok:
+            return f"I could not do that: {basic._plain(data)}"
+    if not offer:
+        return "That offer is no longer current. What are you hungry for?"
+    return basic.verdict(*await turn.call("preview_order"), "It is in your cart")
+
+
 async def _consent(turn: Turn, user, pending: dict) -> str:
     """The only code that can place an order, approve an amount or raise a limit for the
     user, and only after a plain yes. Each yes does one thing."""
@@ -460,8 +492,7 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
         state += f"\nThis changes the cart. Search with query \"{cart.restaurant_name}\" first: a swap must come from the same restaurant."
     if must_act:
         state += "\nThis message already says enough to act on. Do not ask a question first: use a tool now."
-    earlier = next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), "")
-    language = wish.language(text, earlier)
+    language = _language(chat, text)
     rules = SYSTEM.replace("{closing}", CLOSING.get(language, HINDI_CLOSING))
     messages = [{"role": "system", "content": f"{rules}\n\n# Right now\n{state}\n\n# Reply language\n{language}"},
                 *chat["messages"][-HISTORY:], {"role": "user", "content": text}]

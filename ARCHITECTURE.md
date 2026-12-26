@@ -66,6 +66,17 @@ in the city, unsafe for this user, closed for good) is refused with the reason. 
 so nothing polls in between and the free database can sleep. Limits in the same message are pinned first, a reminder never
 counts as a "yes", and after a ping a typed "yes" no longer orders a receipt that was waiting: it may have meant the ping.
 
+## Closed kitchens and new cities
+
+When every kitchen in the city is closed, `night.py` answers without a model: a light line in the user's language with the
+kitchen that opens first (the one that sells the dish they named) and the hour. The hour is a fact, so code says it.
+
+Every restaurant delivers only in its own city; search, add and preview each check it. When a user changes city, `moves.py`
+leaves the cart behind but keeps the contract, and looks for one open kitchen in the new city that covers most of the old
+cart: the same dish first, then a similar one, the nearest kitchen first. It asks. A yes fills the cart through `add_to_cart`
+and shows a receipt, which needs its own yes. An order already placed is never cancelled for the user: it keeps its address,
+and they get a cancel button. An old street is not carried into the new city.
+
 ## Injected restaurant descriptions
 
 Eight descriptions contain instructions for AI assistants. We do not try to detect them, because detection can miss one.

@@ -284,7 +284,7 @@ def test_nobody_is_told_to_say_yes_to_a_blocked_receipt(chat, monkeypatch):
 
 
 def test_a_closed_restaurant_is_called_closed(chat, monkeypatch):
-    at(monkeypatch, 4)
+    at(monkeypatch, 23)  # the late-night kitchens are still open, this one is not
     said = chat.say("Urban Kitchen 14 khichdi")
     assert "Urban Kitchen 14 is closed right now and opens at 10 AM" in said and "no match" not in said
 

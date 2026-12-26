@@ -45,6 +45,8 @@ function profileFields(p = {}) {
   const pills = (type, name, options, chosen) => el("div", { className: "pills" }, ...Object.entries(options).map(([value, label]) =>
     el("label", {}, el("input", { type, name, value, checked: chosen.includes(value) }), el("span", { textContent: label }))));
   const city = el("select", { name: "city" }, ...CITIES.map((c) => el("option", { textContent: c, selected: c === p.city })));
+  const address = el("input", { name: "address", maxLength: 300, placeholder: "City centre if left empty", value: p.address || "" });
+  city.onchange = () => { if (address.value === p.address) address.value = ""; address.placeholder = `Your address in ${city.value}, or empty for the city centre`; };
   return el("div", {},
     el("fieldset", {}, el("legend", { textContent: "I eat" }), pills("radio", "diet", DIETS, [p.diet || "veg"])),
     el("fieldset", {}, el("legend", { textContent: "I am allergic to" }), pills("checkbox", "allergens", ALLERGENS, p.allergens || [])),
@@ -52,7 +54,7 @@ function profileFields(p = {}) {
     el("label", {}, "Taste", el("input", { name: "taste", maxLength: 200, placeholder: "e.g. not too spicy, less oil", value: p.taste || "" })),
     el("div", { className: "two" }, el("label", {}, "City", city),
       el("label", {}, "Usual budget (₹)", el("input", { name: "budget", type: "number", min: 1, max: 100000, value: p.budget || 500 }))),
-    el("label", {}, "Address", el("input", { name: "address", maxLength: 300, placeholder: "City centre if left empty", value: p.address || "" })));
+    el("label", {}, "Address", address));
 }
 function readProfile(form) {
   const data = new FormData(form);
@@ -284,7 +286,7 @@ if (Recognition) {
 }
 function speak(text) {
   if (!$("speak").checked || !window.speechSynthesis) return;
-  const words = new SpeechSynthesisUtterance(text.replaceAll("Rs ", "rupees "));
+  const words = new SpeechSynthesisUtterance(text.replaceAll("Rs ", "rupees ").replace(/\p{Extended_Pictographic}/gu, ""));
   words.lang = $("lang").value;
   window.speechSynthesis.cancel(); window.speechSynthesis.speak(words);
 }
@@ -299,8 +301,9 @@ $("profile-form").onsubmit = async (event) => {
   const error = event.target.querySelector(".error");
   error.textContent = "";
   try {
-    await api("/profile", "PUT", readProfile(event.target));
+    const { moved } = await api("/profile", "PUT", readProfile(event.target));
     $("profile-dialog").close(); staleReceipts(); showCart(await api("/cart")); checkReminders();
+    if (moved) welcomeTo(moved);
   } catch (e) { error.textContent = e.message; }
 };
 $("open-connect").onclick = () => { $("connect-config").hidden = true; $("connect-dialog").showModal(); };
@@ -314,6 +317,16 @@ $("open-quarantine").onclick = async () => {
   $("quarantine-dialog").showModal();
 };
 
+function welcomeTo({ text, offer, can_cancel }) {  // a new city: the old cart stays behind, Genie offers the same thing here
+  const box = note(text.replaceAll("Rs ", "₹")), row = el("div", { className: "choices" });
+  if (offer) row.append(el("button", { className: "primary", textContent: "Yes, put it in my cart", onclick: () => { if (!busy) { row.remove(); send("bring my cart here", "Yes, put it in my cart"); } } }));
+  can_cancel.forEach((o) => row.append(el("button", { textContent: `Cancel the ${o.restaurant_name} order`, onclick: async (e) => {
+    e.target.remove();
+    try { await api(`/orders/${o.order_id}/cancel`, "POST"); note(`Your order from ${o.restaurant_name} is cancelled.`); } catch (x) { note(x.message); }
+  } })));
+  if (row.children.length) box.append(row);
+}
+
 function greet() {
   note("Namaste! What are you hungry for? You can mention a price, a time limit or an allergy, in English or Hinglish.");
   $("ideas").replaceChildren(...IDEAS.map((idea) => el("button", { textContent: idea, onclick: () => send(idea) })));
@@ -324,7 +337,7 @@ async function open() {
   closeStreams();
   $("welcome").hidden = true; $("app").hidden = $("nav").hidden = false;
   log.replaceChildren(); showCart(past.cart);
-  past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", m.content === "confirm this receipt" ? "Yes" : m.content));
+  past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", ["confirm this receipt", "bring my cart here"].includes(m.content) ? "Yes" : m.content));
   if (!past.messages.length) greet();
   await showActiveOrder(); await checkReminders();
   scroll();

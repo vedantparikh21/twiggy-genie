@@ -8,6 +8,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from . import config, geo, schemas
+from .accounts import cities_in
 from .catalog import catalog
 from .contract import HEALTH, clear_cart, describe, load_cart, pin, remember, rules_for, void_confirmations
 from .db import Cart, Confirmation, Order, Session, now
@@ -23,6 +24,13 @@ class Refusal(Exception):
 
     def __str__(self) -> str:
         return f"{self.code}: {self.message} {self.hint}".strip()
+
+
+def delivery_address(user) -> str:
+    """Always with the city, so a receipt shows where the food is really going."""
+    if not user.address:
+        return f"{user.city} city centre (default)"
+    return user.address if user.city in cities_in(user.address) else f"{user.address}, {user.city}"
 
 
 def _view(user, cart: Cart) -> schemas.CartOut:
@@ -162,7 +170,7 @@ def preview_order(user, max_total=None, max_eta_minutes=None, diet=None,
         view = _view(user, cart)
         checks = _checks(user, cart, view)
         _allow_raised_limits(checks, view, raised)
-        address = user.address or f"{user.city} city centre (default)"
+        address = delivery_address(user)
 
         def result(status, next_step, confirmation_id=None):
             return schemas.PreviewOut(
@@ -231,7 +239,7 @@ def place_order(user, confirmation_id: str) -> schemas.OrderOut:
         order = Order(
             id="ord_" + secrets.token_hex(5), user_id=user.id, restaurant_id=view.restaurant_id,
             lines=[line.model_dump() for line in view.lines], total=view.total,
-            address=user.address or f"{user.city} city centre (default)",
+            address=delivery_address(user),
             prep_minutes=max(cat.dishes[line.dish_id].prep_minutes for line in view.lines),
             eta_minutes=view.eta_minutes, placed_at=now())
         s.add(order)

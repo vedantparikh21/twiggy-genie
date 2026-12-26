@@ -1,0 +1,147 @@
+"""Every kitchen asleep, and a user who moves to another city."""
+from datetime import datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import accounts, agent, api, geo, moves, night, orders, search, wish
+from app.catalog import catalog
+from app.main import create_app
+
+
+def at(monkeypatch, hour):
+    monkeypatch.setattr(geo, "clock_for", lambda user: datetime.now(geo.IST).replace(hour=hour, minute=0))
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    at(monkeypatch, 13)
+    api._hits.clear()
+    with TestClient(create_app()) as client:
+        client.post("/api/signup", json={"email": f"m{datetime.now().timestamp()}@example.com", "password": "correct-horse",
+                                         "profile": {"diet": "nonveg", "city": "Mumbai", "address": "12 MG Road", "budget": 5000}})
+        client.say = lambda text: client.post("/api/chat", json={"text": text}).text
+        client.cart = lambda: client.get("/api/cart").json()
+        client.move = lambda city="Pune", **more: client.put("/api/profile", json={
+            "diet": "nonveg", "city": city, "address": "12 MG Road", "budget": 5000} | more).json()
+        yield client
+
+
+def city_of(dish_id):
+    return catalog().restaurants[catalog().dishes[dish_id].restaurant_id].city
+
+
+@pytest.mark.parametrize("hour,text,has", [
+    (3, "I want khichdi", ["only one awake", "khichdi craving", "10 AM"]), (9, "I'm hungry", ["before the chefs", "10 AM"]),
+    (3, "kuch spicy chahiye", ["Itni raat", "10 AM"]), (3, "मुझे डोसा चाहिए", ["रात", "10 AM"])])
+def test_a_playful_line_when_every_kitchen_is_asleep(make_user, monkeypatch, hour, text, has):
+    at(monkeypatch, hour)
+    said = night.answer(make_user(diet="nonveg", city="Mumbai"), text, wish.read(text), wish.language(text))
+    assert all(x in said for x in has) and len(said) < 220
+
+
+@pytest.mark.parametrize("text", ["track my order", "cancel my order", "is khichdi spicy?", "order from Spice House 7", "thanks", "kuch meetha"])
+def test_the_line_is_only_for_a_wish_it_can_answer(make_user, monkeypatch, text):
+    at(monkeypatch, 3)  # Mumbai has no dessert kitchen, so no hour can be promised for "kuch meetha"
+    assert night.answer(make_user(diet="nonveg", city="Mumbai"), text, wish.read(text), wish.language(text)) is None
+
+
+def test_the_named_kitchen_really_sells_the_dish_and_opens_then(make_user, monkeypatch):
+    at(monkeypatch, 3)
+    for city in catalog().city_centres:
+        user = make_user(diet="veg", allergens=["peanut"], city=city)
+        for dish in ("dosa", "khichdi", "biryani", "paneer tikka", "dal makhani"):
+            said = night.answer(user, dish, wish.read(dish), "English")
+            if said:
+                place = next(r for r in catalog().restaurants.values() if f": {r.name} wakes up at {geo.opening_time(r)}," in said)
+                at(monkeypatch, int(place.open_hours[:2]))
+                assert any(h.restaurant_id == place.id for h in search.search(user, query=f"{dish} {place.name.lower()}").results)
+                at(monkeypatch, 3)
+
+
+def test_no_line_while_something_is_open(make_user, monkeypatch):
+    at(monkeypatch, 13)
+    assert night.answer(make_user(city="Mumbai"), "I'm hungry", wish.read("I'm hungry"), "English") is None
+
+
+def test_at_night_genie_offers_a_ping_and_keeps_the_allergy(chat, monkeypatch):
+    at(monkeypatch, 3)
+    said = chat.say("I want khichdi, I am allergic to peanuts")
+    assert "only one awake" in said and "offer_reminder" in said
+    assert chat.cart()["applied_rules"]["excluded_allergens"] == ["peanut"]
+
+
+def test_a_new_city_offers_the_same_dish_and_asks_first(chat):
+    chat.say("two vada pav under 1000, no eggs")
+    assert [x["quantity"] for x in chat.cart()["lines"]] == [2]
+    moved = chat.move()["moved"]
+    assert "the same: 2 x Vada Pav" in moved["text"] and moved["offer"] and chat.cart()["lines"] == []
+    rules = chat.cart()["applied_rules"]  # the food stayed, the wish came along
+    assert (rules["max_total"], rules["excluded_allergens"]) == (1000, ["egg"])
+    said = chat.say("yes")
+    assert '"type": "receipt"' in said and '"type": "order"' not in said  # a yes to the offer orders nothing
+    assert [(city_of(x["dish_id"]), x["quantity"]) for x in chat.cart()["lines"]] == [("Pune", 2)]
+    assert '"type": "order"' in chat.say("yes")
+    assert "Pune" in chat.get("/api/orders").json()[0]["delivery_address"]
+
+
+def test_something_similar_is_called_similar(chat):
+    chat.say("paneer biryani")
+    text = chat.move("Delhi")["moved"]["text"]
+    assert "something similar" in text and "in place of Paneer Biryani" in text
+
+
+@pytest.mark.parametrize("reply", ["no thanks", "confirm this receipt"])
+def test_an_offer_is_not_taken_without_a_yes(chat, reply):
+    chat.say("vada pav"), chat.move(), chat.say(reply)
+    assert chat.cart()["lines"] == []
+    assert "no longer current" in chat.say("bring my cart here") and chat.cart()["lines"] == []
+
+
+def test_an_old_receipt_cannot_order_after_a_move(chat):
+    assert '"status": "ready"' in chat.say("vada pav")
+    chat.move(), chat.move("Mumbai")
+    chat.say("confirm this receipt")
+    assert chat.get("/api/orders").json() == []
+
+
+def test_a_placed_order_goes_on_to_its_own_address(chat):
+    chat.say("vada pav"), chat.say("yes")
+    order = chat.get("/api/orders").json()[0]
+    moved = chat.move()["moved"]
+    assert "still going to 12 MG Road, Mumbai" in moved["text"] and [x["order_id"] for x in moved["can_cancel"]] == [order["order_id"]]
+    after = chat.get("/api/orders").json()[0]
+    assert (after["status"], after["delivery_address"]) == (order["status"], "12 MG Road, Mumbai")
+    assert "Vada Pav" in moved["text"] and moved["offer"]
+
+
+def test_the_old_street_does_not_come_along(chat):
+    assert chat.move()["address"] == ""
+    assert chat.move("Pune", address="FC Road")["address"] == "FC Road"
+    assert chat.put("/api/profile", json={"city": "Pune", "address": "Bandra, Bombay"}).status_code == 422
+    assert chat.put("/api/profile", json={"city": "Pune", "address": "Mumbai Highway, Pune"}).status_code == 200
+
+
+def test_pings_that_can_never_come_are_dropped(chat, monkeypatch):
+    at(monkeypatch, 8)
+    chat.say("remind me when khichdi is available")
+    assert "stopped watching for khichdi" in chat.move("Bengaluru")["moved"]["text"]
+    assert chat.post("/api/reminders/check").json()["waiting"] == []
+
+
+def test_every_offer_keeps_the_new_users_rules(make_user, monkeypatch):
+    at(monkeypatch, 13)
+    cat, cities = catalog(), sorted(catalog().city_centres)
+    for diet, allergens in (("veg", ["dairy"]), ("jain", []), ("nonveg", ["egg", "gluten"])):
+        for i, city in enumerate(cities):
+            user = make_user(diet=diet, allergens=allergens, city=city, budget=5000)
+            for hit in search.search(user, limit=3).results:
+                orders.add_to_cart(user, hit.dishes[0].dish_id, 2, replace_cart=True)
+                cart = orders.view_cart(user)
+                new = accounts.update_profile(user.id, accounts.Profile(diet=diet, allergens=allergens, city=cities[(i + 1) % 6]))
+                moves.moved(user, new, cart)
+                for x in (agent.load_chat(new)["pending"] or {}).get("offer", []):
+                    assert city_of(x["dish_id"]) == new.city
+                    orders.add_to_cart(new, x["dish_id"], x["quantity"])  # raises if closed, unsafe or from two kitchens
+                accounts.update_profile(user.id, accounts.Profile(diet=diet, allergens=allergens, city=city))
+                orders.clear_cart(user)

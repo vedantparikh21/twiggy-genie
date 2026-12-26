@@ -98,6 +98,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: .3rem; }
 .receipt .primary { display: block; width: 100%; font: 600 1.05rem var(--body); margin-top: .6rem; padding: .55rem; }
 .receipt.stale { opacity: .5; }
 
+.choices { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
 .track { width: min(100%, 38rem); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1rem; }
 .track ol { list-style: none; display: flex; margin: .7rem 0 0; padding: 0; font-size: .82rem; }
 .track li { flex: 1; border-top: 5px solid var(--line); padding: .3rem .3rem 0 0; color: var(--soft); }

@@ -308,7 +308,7 @@ def search(user, *, query=None, cuisine=None, max_price=None, min_rating=None,
                              f"No restaurant in {user.city} has a match for '{asked}' on its menu, open or closed.")
         if not open_places and not place:
             first = min((r for r in in_city if r.is_open), key=lambda r: geo.minutes_until_open(r, user))
-            notes.append(f"Every restaurant in {user.city} is closed at this hour. The first one opens at {geo.opening_time(first)}.")
+            notes.append(f"Every restaurant in {user.city} is closed at this hour. The first one, {first.name}, opens at {geo.opening_time(first)}.")
         if any(k in said for k in ("diet", "max_total", "max_eta_minutes")):
             notes.append("Limits said earlier for this order still apply. If the user has moved on to a different order, "
                          "search again with start_new_order=true.")

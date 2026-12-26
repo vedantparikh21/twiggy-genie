@@ -92,6 +92,15 @@ def clear_cart(user, keep_allergies: bool = False) -> None:
         void_confirmations(s, user)
 
 
+def leave_cart(user) -> None:
+    """The user moved to another city: the food stays behind, what they said about it does not."""
+    with Session.begin() as s:
+        cart = load_cart(s, user, lock=True)
+        cart.rules = {k: v for k, v in cart.rules.items() if k != "asked_raise"}
+        cart.items, cart.restaurant_id, cart.approval_hash = {}, None, None
+        void_confirmations(s, user)
+
+
 def describe(rules: Rules, said: dict) -> schemas.AppliedRules:
     return schemas.AppliedRules(
         diet=rules.diet, excluded_allergens=sorted(rules.allergens),

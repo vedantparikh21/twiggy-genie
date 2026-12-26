@@ -96,6 +96,9 @@ python evals/run.py --base-url http://localhost:8000 --label my-run   # run agai
 - Tastes ("not too spicy") are not allergies. They only change which dishes come first. When a word could be either, it is an allergy.
 - When a dish is sold here but closed now, Genie can ping you when it opens, on the page or at your next visit (signed-up
   users). If no restaurant in the city sells it, Genie says so instead of promising a ping that can never come.
+- When every kitchen is closed, Genie says so with a smile and names the first one to open.
+- Restaurants deliver only in their own city. Change your city and Genie offers the nearest kitchen there with the same or a
+  similar dish, and asks first. An order already placed keeps going to its old address unless you cancel it.
 - No delivery fee or tax: the dataset has none.
 - Going over your usual budget only warns. Going over a limit you said for this order is blocked until you raise it.
   Above ₹2,000 a second explicit OK is always needed (`needs_approval`, then `approved_total`).

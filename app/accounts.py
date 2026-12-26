@@ -15,6 +15,12 @@ from .guard import normalise_diet, read_allergens, says_ill, stricter_diet, tast
 _CITY_ALIASES = {"bangalore": "Bengaluru", "bombay": "Mumbai", "new delhi": "Delhi", "madras": "Chennai"}
 
 
+def cities_in(text: str) -> set[str]:
+    """Our cities that an address names."""
+    names = {c.lower(): c for c in catalog().city_centres} | _CITY_ALIASES
+    return {city for name, city in names.items() if re.search(rf"\b{name}\b", text.lower())}
+
+
 # Text a database can store: no NUL bytes, no broken unicode. Length caps keep one user from slowing the rest.
 _CLEAN = r"^[^\x00]*$"
 Word = Annotated[str, StringConstraints(max_length=200, pattern=_CLEAN)]
@@ -62,6 +68,9 @@ class Profile(BaseModel):
 def _fields(profile: Profile, saved=()) -> dict:
     """`saved`: untracked allergies already on file. The form sends them back, and they must not be read a second time."""
     data = profile.model_dump()
+    if (others := cities_in(profile.address)) and profile.city not in others:
+        raise ValueError(f"That address is in {' and '.join(sorted(others))}, but your city is {profile.city}. "
+                         f"Change one of them, or add \"{profile.city}\" to the address.")
     kept = {a for a in data["allergens"] if a in saved}
     entries = [a for a in data["allergens"] if a not in saved]
     # People mix up the two boxes. An allergy in the taste box is an allergy, and the other way round.
@@ -91,6 +100,10 @@ def create_user(profile: Profile, email=None, password_hash=None, is_eval=False)
 def update_profile(user_id: int, profile: Profile) -> User:
     with Session.begin() as s:
         user = s.get(User, user_id)
+        if profile.city != user.city:  # the old street, sent back by the form, is not in the new city
+            stale = {"address": ""} if profile.address.strip() == user.address.strip() else {}
+            stale |= {"lat": None, "lng": None} if (profile.lat, profile.lng) == (user.lat, user.lng) else {}
+            profile = profile.model_copy(update=stale)
         for key, value in _fields(profile, user.untracked_allergens or ()).items():
             setattr(user, key, value)
     return user
