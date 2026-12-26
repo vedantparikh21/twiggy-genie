@@ -19,15 +19,16 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from starlette.concurrency import run_in_threadpool
 
-from . import basic, contract, llm, night, orders, reminders, search, wish
+from . import basic, contract, llm, night, options, orders, reminders, search, wish
 from .catalog import catalog
 from .db import Chat, Session
-from .hindi import to_latin
+from .hindi import has_devanagari, romanise, to_latin
 
 MAX_STEPS = 6
 REVIEW = "review my order"  # what the cart panel's button sends; needs no model
 CONFIRM = "confirm this receipt"  # what the receipt's button sends
 BRING = "bring my cart here"  # what the button after a move to another city sends
+PICK = re.compile(r"pick (D\d{4}) x (\d{1,2})")  # what tapping a dish card sends
 KEPT_FROM_MODEL = ("approved_total", "start_new_order")  # consent, and forgetting the user's limits
 HISTORY = 12  # messages the model sees
 
@@ -199,6 +200,7 @@ def _state(user, chat: dict) -> str:
         lines.append(f"Latest order: {past[0].order_id}, {past[0].status}.")
     if chat["shown"]:
         lines.append("Last options shown:\n" + "\n".join(chat["shown"]))
+    lines.append(f"Every dish sold in {user.city}: {options.on_menus(user.city)}. No kitchen sells drinks. Nothing else exists here, so never suggest anything else.")
     return "\n".join(lines)
 
 
@@ -219,6 +221,8 @@ class Turn:
         self.events: list[dict] = []
         self.calls, self.placed, self.preview, self.changed, self.cancelled = 0, False, None, False, None
         self.refused = False  # was an add_to_cart turned down?
+        self.denied: set[str] = set()  # words of searches that found nothing
+        self.proposed: list[str] = []  # dishes Genie wanted to add instead of what was asked
         self.missing = ""  # why a search came back empty
         self.unsafe: list[str] = []  # what is sold here, but blocked completely by the allergy or the diet
 
@@ -242,6 +246,7 @@ class Turn:
             self.chat["shown"] = options[:12]
         elif name == "search_restaurants":
             self.missing = _why_empty(data["notes"])
+            self.denied |= search._words(to_latin(f"{args.get('query') or ''} {args.get('cuisine') or ''}".lower()))
         if "checks" in data:
             self.preview = data
             self.events += [{"type": "receipt", "preview": data}, {"type": "cart", "cart": data["cart"]}]
@@ -276,6 +281,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
         await run_in_threadpool(save_chat, user, chat)
     offer = (pending or {}).get("offer")  # dishes for the new city: a yes puts them in the cart, it never orders
     accepts = text.strip().lower() == BRING or offer and pending.get("typed_yes", True) and wish.is_yes(text)
+    replaces, swap, cards = (pending or {}).get("replaces"), None, []
     pending = None if offer else pending
     typed_yes = True  # may a bare "yes" answer this turn? Decided before any fixed hint is added
     reminder = wanted = ""
@@ -287,7 +293,13 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
         async with Client(streamable_http_client("http://genie/mcp", http_client=http)) as mcp:
             turn = Turn(mcp, chat)
             if accepts:
+                if replaces:
+                    await run_in_threadpool(contract.leave_cart, user)
                 said = await _bring(turn, offer or [])
+            elif tapped := PICK.fullmatch(text.strip()):
+                text, said, swap = await _pick(turn, user, tapped[1], min(max(int(tapped[2]), 1), 20))
+                if swap:
+                    yield {"type": "offer", "label": "Yes, start a new cart"}
             elif text.strip().lower() == REVIEW or not pending and wish.orders_by_name(text):
                 ok, data = await turn.call("preview_order")
                 said = basic.verdict(ok, data, "Here is your order") if ok else "Your cart is empty. What are you hungry for?"
@@ -321,6 +333,9 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                     problems = "; ".join(c["detail"] for c in turn.preview["checks"] if not c["passed"] and c["severity"] != "warning")
                     said = "Nothing is ordered yet: your receipt is still waiting. Say yes to order it." if typed_yes else \
                         "Nothing is ordered yet" + (f", and your receipt needs a change: {problems}." if problems else ".") + _how_to_order(turn.preview)
+            elif wanted and (found := await run_in_threadpool(
+                    options.answer, user, wanted, wished, _language(chat, wanted), " ".join(m["content"] for m in chat["messages"][-6:]))):
+                said, cards = found
             elif wanted and (asleep := await run_in_threadpool(night.answer, user, wanted, wished, _language(chat, wanted))):
                 said, turn.missing = asleep, "No open restaurant."
                 if (dish := night.wish_for(wanted, user.city)[3]) and not user.is_eval:
@@ -379,6 +394,10 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             fix = f" (To be clear: {why[0].lower() + why[1:]})"
                             said += fix
                             yield {"type": "text", "delta": fix}
+                        elif options.promises_a_drink(said):
+                            fix = " (To be clear: no kitchen here sells drinks.)"
+                            said += fix
+                            yield {"type": "text", "delta": fix}
                         if turn.preview:
                             fix = " (To be clear: what is in your cart is not ordered yet.)" if claimed else ""
                             fix += await _not_what_they_asked(turn, user, wanted, said)
@@ -396,6 +415,15 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                 if said:
                     yield {"type": "text", "delta": said}
 
+    if turn.proposed and not turn.changed:
+        cards = await run_in_threadpool(options.instead, user, wanted, turn.proposed)
+    if cards:
+        how_many = wish.read(wanted).quantity or 1
+        yield {"type": "options", "groups": cards, "quantity": how_many}
+        said += f" {options.in_words(cards)}."
+        chat["shown"] = [_line(d, f" | {d['restaurant_name']}") for g in cards for d in g["dishes"]]
+    if swap:
+        chat["pending"] = swap
     if turn.preview:
         raise_to = over_limit(turn.preview)
         if raise_to or turn.preview["status"] != "blocked":
@@ -485,6 +513,35 @@ def _language(chat: dict, text: str) -> str:
     return wish.language(text, next((m["content"] for m in reversed(chat["messages"]) if m["role"] == "user"), ""))
 
 
+async def _pick(turn: Turn, user, dish_id: str, quantity: int) -> tuple[str, str, dict | None]:
+    """A tap on a dish card: (what the user said by tapping, the answer, what a "yes" would do next)."""
+    dish = catalog().dishes.get(dish_id)
+    place = catalog().restaurants[dish.restaurant_id] if dish else None
+    if not dish or place.city != user.city:
+        return "That dish", "That dish is not on a menu in your city. What are you hungry for?", None
+    asked = f"{str(quantity) + ' x ' if quantity > 1 else ''}{dish.name} from {place.name}"
+    cart = await run_in_threadpool(orders.view_cart, user)
+    if cart.lines and cart.restaurant_id != place.id:
+        return asked, (f"{dish.name} is at {place.name}, but your cart is from {cart.restaurant_name}, and one order comes from one kitchen. "
+                       "Shall I empty the cart and start with this one?"), {"offer": [{"dish_id": dish_id, "quantity": quantity}], "replaces": True}
+    return asked, basic.verdict(*await turn.add(dish_id=dish_id, quantity=quantity), f"Added {asked}"), None
+
+
+def _asked_for(text: str, dish_id: str) -> bool:
+    """Is this dish (one of) what the user named?"""
+    dish = catalog().dishes.get(dish_id)
+    if not dish:
+        return True  # the server refuses it with a better message
+    parts = [search._words(basic.wanted_words(p)) for p in re.split(r"\b(?:or|and|with|plus|aur|ya)\b|[,&+;.]", text)]
+    return any(p and p <= search._have(dish_id) for p in parts) or catalog().restaurants[dish.restaurant_id].cuisine == _wanted_cuisine(text)
+
+
+def _asked(text: str) -> str:
+    """The message without what the user does not want: "swap the paneer for ...", "no egg", "anything but chinese"."""
+    t = re.sub(r"\b(?:swap|replace|change)\b.*?(?=\b(?:for|with|to|by)\b|$)|\b(?:other than|instead of|except|anything but)\b[^,.;!?]*", " ", to_latin(text.lower()))
+    return basic._AVOIDED.sub(" ", t)
+
+
 async def _bring(turn: Turn, offer: list[dict]) -> str:
     """Yes to the dishes offered after a move. It fills the cart and shows the receipt; ordering still takes its own yes."""
     for dish in offer:
@@ -535,19 +592,32 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
         state += "\nThis message already says enough to act on. Do not ask a question first: use a tool now."
     language = _language(chat, text)
     rules = SYSTEM.replace("{closing}", CLOSING.get(language, HINDI_CLOSING))
+    hindi = language.startswith("Hindi")
+    if language == "Hinglish":
+        language += ": Hindi words written in English letters (a to z), never in Devanagari"
+    past = chat["messages"][-HISTORY:]
+    if not hindi:  # models copy the script of the chat so far
+        past = [m | {"content": romanise(m["content"])} for m in past]
     messages = [{"role": "system", "content": f"{rules}\n\n# Right now\n{state}\n\n# Reply language\n{language}"},
-                *chat["messages"][-HISTORY:], {"role": "user", "content": text}]
+                *past, {"role": "user", "content": text}]
+    asked = _asked(text)
     tools = tools_for_model((await turn.mcp.list_tools()).tools)
     allowed = {t["function"]["name"] for t in tools}
 
     reminded = searched = False
     for step in range(MAX_STEPS):
-        reply = None
+        reply, held = None, ""
         async for piece in llm.stream(messages, tools if step < MAX_STEPS - 1 else [], must_act and step == 0 or reminded):
-            if isinstance(piece, str):
-                yield {"type": "text", "delta": piece}
-            else:
+            if not isinstance(piece, str):
                 reply = piece
+            elif hindi or not (held or has_devanagari(piece)):
+                yield {"type": "text", "delta": piece}
+            else:  # the wrong script: spell it in English letters, whole words at a time
+                *ready, held = re.split(r"(?<=\s)", held + piece)
+                if ready:
+                    yield {"type": "text", "delta": romanise("".join(ready))}
+        if held:
+            yield {"type": "text", "delta": romanise(held)}
         usage["model"] = reply.model
         usage["llm_calls"] += 1
         usage["tokens_in"] += reply.tokens_in
@@ -581,6 +651,15 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
                 searched = searched or name == "search_restaurants"
                 if name == "add_to_cart" and args.get("quantity") == wished.quantity and wish.sets_quantity(text):
                     args["mode"] = "set"  # "make it two" is two, not two more
+                if name == "add_to_cart" and args.get("quantity") != 0 and turn.denied & search._words(asked) \
+                        and not _asked_for(asked, str(args.get("dish_id"))):
+                    # They asked for one thing, it is not to be had, and this is another: that is for them to choose.
+                    turn.proposed.append(str(args.get("dish_id")))
+                    turn.refused = True
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": (
+                        "Not added: this is not what the user asked for. The app shows it to them as a card, with a few others. "
+                        "Say in one sentence why they cannot have what they asked for, then ask if they would like this one instead.")})
+                    continue
                 ok, data = await turn.call(name, **args)
                 answer = _for_model(name, data) if ok else f"Refused. {data}"
                 cart_changed = (cart_changed or name == "add_to_cart") and not (ok and name == "preview_order")

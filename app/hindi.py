@@ -1,5 +1,6 @@
 """Hindi typed or spoken in Devanagari, turned into the Latin words the rest of the code knows."""
 import re
+import unicodedata
 
 _WORDS = {
     # allergens
@@ -26,7 +27,12 @@ _WORDS = {
     # common dishes, for basic mode
     "बिरयानी": "biryani", "डोसा": "dosa", "चिकन": "chicken", "इडली": "idli", "समोसा": "samosa",
     "मसाला": "masala", "चावल": "rice", "गुलाब": "gulab", "जामुन": "jamun", "चाट": "chaat", "मटन": "mutton", "वड़ा": "vada",
-    "कॉफी": "coffee",
+    "कॉफी": "coffee", "कॉफ़ी": "coffee", "चाय": "chai", "जूस": "juice", "लस्सी": "lassi", "शरबत": "sharbat", "पानी": "pani", "पुरी": "puri", "पूरी": "puri",
+    "पीने": "peene", "पीना": "peena", "ड्रिंक": "drink", "ड्रिंक्स": "drinks", "शेक": "shake", "सोडा": "soda",
+    # "what else is there?"
+    "ऑप्शन": "option", "ऑप्शंस": "options", "ऑप्शन्स": "options", "विकल्प": "options", "आईडिया": "idea", "आइडिया": "idea", "मेन्यू": "menu", "मेनू": "menu",
+    "बता": "bata", "बताओ": "batao", "बताइए": "bataiye", "दिखा": "dikha", "दिखाओ": "dikhao", "मिलेगा": "milega", "मिलता": "milta",
+    "उपलब्ध": "available", "अवेलेबल": "available", "सुझाव": "suggestion", "कौन": "kaun",
 }
 _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 # \b is unreliable next to Devanagari vowel signs, so say "not inside a Devanagari word" directly.
@@ -35,6 +41,58 @@ _KNOWN = re.compile(r"(?<![\u0900-\u097F])(?:" + "|".join(sorted(_WORDS, key=len
 
 def to_latin(text: str) -> str:
     return _KNOWN.sub(lambda m: _WORDS[m.group()], text.translate(_DIGITS)).replace("।", ".")
+
+
+_CONSONANTS = dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ", (
+    "k kh g gh n ch chh j jh n t th d dh n t th d dh n p ph b bh m y r l v sh sh s h l").split()))
+_DOTTED = {"क": "q", "ख": "kh", "ग": "g", "ज": "z", "ड": "d", "ढ": "dh", "फ": "f"}
+_VOWELS = dict(zip("अआइईउऊऋएऐऑओऔऍ", "a aa i ee u oo ri e ai o o au e".split()))
+_SIGNS = dict(zip("ािीुूृेैॉोौॅ", "aa i ee u oo ri e ai o o au e".split()))
+
+
+_USUAL = {"हैं": "hain", "मैंने": "maine", "ऑर्डर": "order", "लिए": "liye", "कहें": "kahen", "रेस्टोरेंट": "restaurant", "फ्रेश": "fresh", "करें": "karen", "हाँ": "haan"}
+
+
+def _spell(word: str) -> str:
+    """One Devanagari word in the English letters people type: "लेकिन" -> "lekin"."""
+    word = unicodedata.normalize("NFD", word)  # splits "ज़" into its letter and its dot
+    units: list[list[str]] = []  # [consonants, vowel]; the vowel "?" is the unwritten a
+    i = 0
+    while i < len(word):
+        c, dot = word[i], word[i + 1:i + 2] == "\u093C"
+        if c in _CONSONANTS:
+            sound = _DOTTED.get(c, _CONSONANTS[c]) if dot else _CONSONANTS[c]
+            i += dot
+            if units and units[-1][1] == "+":
+                units[-1] = [units[-1][0] + sound, "?"]
+            else:
+                units.append([sound, "?"])
+        elif c in _SIGNS and units:
+            units[-1][1] = _SIGNS[c]
+        elif c == "\u094D" and units:  # joins two consonants
+            units[-1][1] = "+"
+        elif c in _VOWELS:
+            units.append(["", _VOWELS[c]])
+        elif c in "ँं":
+            units.append(["n", ""])
+        elif c == "ः":
+            units.append(["h", ""])
+        i += 1
+    spoken = [k for k, (_, vowel) in enumerate(units) if vowel != ""]
+    for at, k in enumerate(spoken):
+        if units[k][1] in "?+":
+            last, after = at == len(spoken) - 1, units[spoken[at + 1]] if at + 1 < len(spoken) else None
+            silent = last and k == len(units) - 1 and at > 0 or (  # raam(a), chaah(a)ta
+                after and 0 < at and after[1] not in "?+" and after[0] and units[spoken[at - 1]][1] and k + 1 == spoken[at + 1])
+            units[k][1] = "" if silent or units[k][1] == "+" else "a"
+    out = "".join(a + b for a, b in units)
+    return re.sub(r"aa$", "a", re.sub(r"ee$", "i", out))
+
+
+def romanise(text: str) -> str:
+    """Hindi in English letters, for people who write Hinglish."""
+    text = re.sub(r"[\u0900-\u0963\u0970-\u097F]+", lambda m: _USUAL.get(m.group()) or _WORDS.get(m.group()) or _spell(m.group()), text.translate(_DIGITS))
+    return text.replace("।", ".")
 
 
 def has_devanagari(text: str) -> bool:

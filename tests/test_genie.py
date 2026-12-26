@@ -273,7 +273,7 @@ def test_basic_mode_removes_instead_of_adding(genie):
 
 def test_the_reply_language_is_decided_by_code(genie):
     genie("kuch teekha chahiye", "Zaroor!")
-    assert genie.script.seen[0][0][0]["content"].endswith("# Reply language\nHinglish")
+    assert genie.script.seen[0][0][0]["content"].endswith("English letters (a to z), never in Devanagari")
     genie("something mild please", "Sure!")
     assert genie.script.seen[0][0][0]["content"].endswith("# Reply language\nEnglish")
 
@@ -437,10 +437,9 @@ def test_make_it_two_is_two_whatever_mode_the_model_uses(genie):
 def test_a_different_dish_is_never_slipped_in_silently(genie):
     search = ("search_restaurants", {"query": "prawn curry"})
     events = genie("I want prawn curry", [search], [DOSA], "Added a masala dosa. Say yes to order.")
-    assert "Not quite what you asked for" in said(events)
-    genie.reset()
-    events = genie("I want prawn curry", [search], [DOSA], "Prawn curry is not available, so I added a dosa. Say yes to order.")
-    assert "Not quite" not in said(events)
+    assert "I could not add that" in said(events) and "prawn curry" in said(events) and genie.cart()["lines"] == []
+    events = genie("I want prawn curry", [search], [DOSA], "No kitchen here makes prawn curry. Would you like a dosa instead?")
+    assert "To be clear" not in said(events) and [e["groups"][0]["dishes"][0]["dish_id"] for e in events if e["type"] == "options"] == ["D0001"]
 
 
 def test_the_closing_line_is_given_in_one_language_only(genie):
@@ -456,7 +455,7 @@ def test_a_cuisine_the_user_named_is_never_forgotten(genie):
     assert next(e for e in events if e["type"] == "tool")["args"]["cuisine"] == "Desserts"
     empty = ("search_restaurants", {"max_price": 1})
     events = genie("a dessert under 5", [empty], [DOSA], "Added a tasty dessert. Say yes to order.")
-    assert "Not quite what you asked for" in said(events)
+    assert "I could not add that" in said(events) and genie.cart()["lines"] == []
 
 
 def test_a_swap_is_pointed_at_the_same_restaurant(genie):

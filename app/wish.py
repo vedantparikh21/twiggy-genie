@@ -362,7 +362,8 @@ def changes_a_limit(text: str) -> bool:
 
 
 _HINGLISH = re.compile(r"\b(?:kuch|hai|hain|nahi|nahin|mujhe|chahiye|karo|kardo|kar do|andar|aur|bhai|wala|wali|teekha|kya|koi|haan|"
-                       r"dena|batao|mangwa\w*|khana|accha|achha|bhi|yaar|hoon|kitna|kahan|jaldi|meetha|karna)\b")
+                       r"dena|bata\w*|mangwa\w*|khana|accha|achha|achcha|acha|bhi|yaar|hoon|kitna|kahan|jaldi|meetha|karna|"
+                       r"ka|ke|kar|kuchh|dijiye|dijie|kijiye|rahega|raha|rahi|rahe|peen[ae]|aap|aapk[aei]|mera|meri|abhi|toh|thoda|zyada|lao|yeh|woh|milega|dikha\w*)\b")
 
 
 def language(text: str, earlier: str = "") -> str:
@@ -372,5 +373,6 @@ def language(text: str, earlier: str = "") -> str:
     if _HINGLISH.search(text.lower()):
         return "Hinglish"
     if earlier and len(text.split()) <= 2:  # "300" or "dosa" says nothing: keep the language of the chat
-        return language(earlier)
+        kept = language(earlier)
+        return "Hinglish" if kept.startswith("Hindi") and re.search(r"[a-z]", text.lower()) else kept  # they switched to English letters
     return "English"

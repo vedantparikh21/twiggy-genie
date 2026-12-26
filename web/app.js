@@ -8,7 +8,7 @@ const STEPS = {
   search_restaurants: "looked for dishes", get_menu: "read a menu", add_to_cart: "changed the cart", view_cart: "checked the cart",
   preview_order: "checked the contract", place_order: "placed the order", track_order: "tracked the order", cancel_order: "cancelled the order",
 };
-const IDEAS = ["Something spicy under ₹300 in 30 minutes", "Biryani for two", "Kuch meetha, under 200", "Order from Dosa Junction 7"];
+const IDEAS = ["What can I get right now?", "Something spicy under ₹300 in 30 minutes", "Biryani for two", "Kuch meetha, under 200", "Order from Dosa Junction 7"];
 const rupees = (n) => "₹" + n.toLocaleString("en-IN");
 
 function el(tag, props = {}, ...children) {
@@ -153,6 +153,31 @@ function receipt(p) {
     action && el("button", { className: "primary", textContent: action, onclick: () => send("confirm this receipt", action) }));
 }
 
+// ---------- dishes to tap: always built from the menus, never from the model's words
+function dishCards(groups, quantity) {
+  const pick = (d) => { if (!busy) send(`pick ${d.dish_id} x ${quantity}`, `${quantity > 1 ? quantity + " × " : ""}${d.name}`); };
+  return el("div", { className: "options" }, ...groups.map((g) => el("section", {}, el("h3", { textContent: g.name }),
+    el("div", { className: "dishes" }, ...g.dishes.map((d) => el("button", { className: "dish " + d.veg_type, ariaLabel: `Add ${d.name}, ${rupees(d.price)}, from ${d.restaurant_name}`, onclick: () => pick(d) },
+      el("strong", { textContent: d.name }), el("span", { textContent: `${rupees(d.price)}, ${d.eta_minutes} min` }),
+      el("small", { textContent: d.restaurant_name + (d.spice_level >= 3 ? ", spicy" : "") })))))));
+}
+
+// ---------- what Genie did, in plain words. The raw calls are for developers: see "Connect an assistant"
+const details = $("details-on");
+try { details.checked = localStorage.getItem("details") === "on"; } catch (e) { /* storage may be blocked */ }
+const showDetails = () => document.body.classList.toggle("details", details.checked);
+details.onchange = () => { showDetails(); try { localStorage.setItem("details", details.checked ? "on" : "off"); } catch (e) { /* fine */ } };
+showDetails();
+function inPlainWords({ name, args, ok, summary }) {
+  if (!ok) return `${(STEPS[name] || name).replace(/^./, (c) => c.toUpperCase())}: not allowed. ${summary.split(": ").pop()}`;
+  if (name === "search_restaurants") {
+    const about = [args.query && `“${args.query}”`, args.cuisine, args.max_price && `up to ${rupees(args.max_price)}`, args.max_eta_minutes && `within ${args.max_eta_minutes} min`].filter(Boolean).join(", ");
+    return `Searched the menus${about ? " for " + about : ""}: ${/^D\d{4} /m.test(summary) ? "found some" : "no match"}`;
+  }
+  if (name === "preview_order") return "Checked the order against your contract";
+  return (STEPS[name] || name).replace(/^./, (c) => c.toUpperCase());
+}
+
 const streams = new Map();  // order id -> its one live stream; a browser allows only six per site
 function closeStreams() { streams.forEach((s) => s.close()); streams.clear(); }
 async function showActiveOrder() {
@@ -196,10 +221,10 @@ async function send(text, shown = text) {
   busy = true; $("send").disabled = $("new-wish").disabled = true; $("text").value = ""; $("ideas").replaceChildren();
   staleReceipts();
   say("me", shown);
-  const steps = el("ol"), summary = el("summary"), trace = el("details", { className: "trace", hidden: true }, summary, steps);
+  const done = new Set(), steps = el("ol"), summary = el("summary"), trace = el("details", { className: "trace", hidden: true }, summary, steps);
   log.append(trace);
   const answer = say("genie", "");
-  let paper = null, order = null, offer = null;
+  let paper = null, order = null, offer = null, choices = null, yes = null;
   const handle = (e) => {
     if (e.type === "text") answer.textContent += e.delta;
     if (e.type === "contract") showContract(e.contract);
@@ -213,14 +238,17 @@ async function send(text, shown = text) {
     if (e.type === "order") order = e.order;
     if (e.type === "reminders") { checkReminders(); if (/ping|remind|notify/i.test(text) && !/stop|cancel/i.test(text)) askToNotify(); }
     if (e.type === "offer_reminder") offer = e.dish;
+    if (e.type === "options") choices = e;
+    if (e.type === "offer") yes = e.label;
     if (e.type === "error") answer.textContent = e.message;
     if (e.type === "tool") {
       trace.hidden = false;
-      steps.append(el("li", {}, el("code", { textContent: `${e.name}(${JSON.stringify(e.args)})` }), ` ${e.ms} ms `,
-        e.ok ? null : el("span", { className: "no", textContent: "refused" }), el("pre", { textContent: e.summary })));
-      summary.textContent = "Genie " + [...new Set([...steps.children].map((li) => STEPS[li.firstChild.textContent.split("(")[0]]))].join(", ");
+      done.add(STEPS[e.name]);
+      steps.append(el("li", {}, inPlainWords(e), el("div", { className: "raw" }, el("code", { textContent: `${e.name}(${JSON.stringify(e.args)})` }), ` ${e.ms} ms `,
+        e.ok ? null : el("span", { className: "no", textContent: "refused" }), el("pre", { textContent: e.summary }))));
+      summary.textContent = "Genie " + [...done].join(", ");
     }
-    if (e.type === "done") summary.textContent += ` (${(e.ms / 1000).toFixed(1)} s, ${e.model})`;
+    if (e.type === "done") summary.append(` (${(e.ms / 1000).toFixed(1)} s)`, el("span", { className: "raw", textContent: ` ${e.model}` }));
   };
   try {
     const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
@@ -228,8 +256,8 @@ async function send(text, shown = text) {
     if (!response.ok) throw new Error(response.status === 429 ? "That was a lot of wishes at once. Give me a minute." : "I could not hear that. Please try again.");
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     for (let buffer = "";;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      const { done: over, value } = await reader.read();
+      if (over) break;
       const parts = (buffer + value).split("\n\n");
       buffer = parts.pop();
       parts.forEach((p) => handle(JSON.parse(p.slice(6))));
@@ -237,8 +265,11 @@ async function send(text, shown = text) {
     }
   } catch (e) { answer.textContent ||= e.message; }
   if (order) log.append(tracker(order));
+  const heard = answer.textContent;
   if (offer) answer.append(el("br"), el("button", { className: "link", textContent: `🔔 Ping me when ${offer} is available`, onclick: (ev) => { ev.target.remove(); askToNotify(); send(`Remind me when ${offer} is available`); } }));
-  scroll(); speak(answer.textContent);
+  if (choices) log.append(dishCards(choices.groups, choices.quantity));
+  if (yes) answer.append(el("div", { className: "choices" }, el("button", { className: "primary", textContent: yes, onclick: (ev) => { if (!busy) { ev.target.remove(); send("bring my cart here", yes); } } })));
+  scroll(); speak(heard + (choices ? " " + choices.groups.flatMap((g) => g.dishes.map((d) => d.name.split(" (")[0])).slice(0, 4).join(", ") : ""));
   paper?.querySelectorAll("button").forEach((b) => { b.disabled = false; });
   busy = false; $("send").disabled = $("new-wish").disabled = false; $("text").focus();
 }
@@ -281,15 +312,37 @@ if (Recognition) {
   $("mic").onclick = () => {
     if (listening) return ear.stop();
     window.speechSynthesis?.cancel();
-    ear.lang = $("lang").value; ear.start(); listening = true; $("mic").classList.add("on"); $("speak").checked = true;
+    ear.lang = $("lang").value; ear.start(); listening = true; $("mic").classList.add("on"); if (!$("speak").disabled) $("speak").checked = true;
   };
 }
+// An English voice skips Devanagari in silence, so the voice follows the letters of the reply, not the menu.
+const mute = new Set();  // languages whose voice did not make a sound when we tried
+const voiceFor = (lang) => !mute.has(lang) && window.speechSynthesis?.getVoices().find((v) => v.lang.replace("_", "-").toLowerCase().startsWith(lang));
+let wanted = false;  // was "read aloud" on before Hindi switched it off?
+function checkVoice() {
+  if (!window.speechSynthesis) return;
+  const box = $("speak"), silent = $("lang").value === "hi-IN" && !voiceFor("hi");
+  if (silent && !box.disabled) { wanted = box.checked; box.checked = false; }
+  if (!silent && box.disabled) box.checked = wanted;
+  box.disabled = silent; $("no-voice").hidden = !silent;
+}
 function speak(text) {
-  if (!$("speak").checked || !window.speechSynthesis) return;
-  const words = new SpeechSynthesisUtterance(text.replaceAll("Rs ", "rupees ").replace(/\p{Extended_Pictographic}/gu, ""));
-  words.lang = $("lang").value;
+  const lang = /[\u0900-\u097F]/.test(text) ? "hi" : "en", voice = voiceFor(lang);
+  if (!$("speak").checked || !window.speechSynthesis || lang === "hi" && !voice) return;
+  const words = new SpeechSynthesisUtterance(text.replaceAll("Rs ", lang === "hi" ? "रुपये " : "rupees ").replace(/\p{Extended_Pictographic}/gu, ""));
+  words.lang = lang === "hi" ? "hi-IN" : "en-IN";
+  if (lang === "hi") {
+    words.voice = voice;
+    const broken = () => { mute.add("hi"); checkVoice(); };
+    const wait = setTimeout(broken, 6000);  // some browsers list an online Hindi voice that never answers
+    words.onstart = () => clearTimeout(wait);
+    words.onerror = (e) => { clearTimeout(wait); if (!["interrupted", "canceled", "not-allowed"].includes(e.error)) broken(); };
+  }
   window.speechSynthesis.cancel(); window.speechSynthesis.speak(words);
 }
+$("lang").onchange = () => { window.speechSynthesis?.cancel(); checkVoice(); };
+window.speechSynthesis?.addEventListener?.("voiceschanged", checkVoice);  // Chrome loads its voices late
+checkVoice();
 
 // ---------- header and dialogs
 document.querySelectorAll("[data-close]").forEach((b) => b.onclick = () => b.closest("dialog").close());
