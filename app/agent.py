@@ -204,6 +204,13 @@ def _state(user, chat: dict) -> str:
 
 # ---------------------------------------------------------------- one turn
 
+NO_MATCH = "Nothing matched everything you asked for."
+
+
+def _why_empty(notes: list[str]) -> str:
+    return next((n for n in notes if n.startswith(("No open restaurant", "No restaurant", "All "))), NO_MATCH)
+
+
 class Turn:
     """Everything that happens between the user's message and Genie's answer."""
 
@@ -234,8 +241,7 @@ class Turn:
         if options := _options(name, data):
             self.chat["shown"] = options[:12]
         elif name == "search_restaurants":
-            self.missing = next((n for n in data["notes"] if n.startswith(("No open restaurant", "No restaurant", "All "))),
-                                "Nothing matched everything you asked for.")
+            self.missing = _why_empty(data["notes"])
         if "checks" in data:
             self.preview = data
             self.events += [{"type": "receipt", "preview": data}, {"type": "cart", "cart": data["cart"]}]
@@ -332,7 +338,9 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                         said += extra
                         yield {"type": "text", "delta": extra}
                     elif turn.changed:  # the models ran out half way: report what was done, do not do it twice
-                        extra = basic.verdict(True, turn.preview, "I updated your cart") if turn.preview else "I updated your cart."
+                        done = "I updated your cart until the free AI models ran out, so something may be missing or left over"
+                        extra = basic.verdict(True, turn.preview, done) if turn.preview else f"{done}."
+                        extra += await _not_what_they_asked(turn, user, wanted, said + extra)
                         said += extra
                         yield {"type": "text", "delta": extra}
                     elif not said:
@@ -373,8 +381,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             yield {"type": "text", "delta": fix}
                         if turn.preview:
                             fix = " (To be clear: what is in your cart is not ordered yet.)" if claimed else ""
-                            if turn.changed and turn.missing and turn.missing[1:] not in said and _swapped(wanted, said, turn.preview["cart"]):
-                                fix += f" (Not quite what you asked for: {turn.missing[0].lower() + turn.missing[1:]})"
+                            fix += await _not_what_they_asked(turn, user, wanted, said)
                             if not typed_yes:
                                 fix += _how_to_order(turn.preview)
                             if fix:
@@ -443,11 +450,23 @@ def _wanted_cuisine(text: str) -> str | None:
     return None if unsure else basic.cuisine_in(t)
 
 
+async def _not_what_they_asked(turn: Turn, user, wanted: str, said: str) -> str:
+    """The line that says why, when something else went into the cart and Genie did not mention it."""
+    if not (turn.changed and turn.preview and _swapped(wanted, said, turn.preview["cart"])):
+        return ""
+    why = turn.missing
+    if why in ("", NO_MATCH) and ((dish := basic.wanted_words(wanted)) or (cuisine := _wanted_cuisine(wanted))):
+        # the model never searched for the dish itself, so code looks it up
+        found = await run_in_threadpool(search.search, user, query=dish or None, cuisine=None if dish else cuisine)
+        why = why if found.results else _why_empty(found.notes)
+    return f" (Not quite what you asked for: {why[0].lower() + why[1:]})" if why and why[1:] not in said else ""
+
+
 def _swapped(text: str, said: str, cart: dict) -> bool:
     """The user named a dish, something else went into the cart, and Genie did not say so."""
     # "swap the paneer for something milder": the paneer is what they do not want
     asked = search._words(basic.dish_words(re.sub(r"\b(?:swap|replace|change)\b.*?(?=\b(?:for|with|to|by)\b|$)", " ", text.lower())))
-    admitted = re.search(r"\b(?:no|not|none|nothing|unavailable|instead|closest|nearest|nahi|nahin)\b|n't\b", to_latin(said.lower()))
+    admitted = re.search(r"\b(?:no|not|none|nothing|unavailable|instead|closest|nearest|nahi|nahin|left (?:it|that|them) out)\b|n't\b", to_latin(said.lower()))
     if admitted:
         return False
     if asked:

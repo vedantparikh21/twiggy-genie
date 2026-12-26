@@ -354,7 +354,8 @@ def _nearest(pool, query, cuisine, max_price, max_eta, min_spice, max_spice):
 
 def menu(user, restaurant_id: str) -> schemas.MenuOut | None:
     cat = catalog()
-    r = cat.restaurants.get(restaurant_id)
+    named = restaurant_id.strip().lower()  # models often pass "Dosa Junction 7" where the id belongs
+    r = cat.restaurants.get(restaurant_id) or next((r for r in cat.restaurants.values() if r.city == user.city and r.name.lower() == named), None)
     if r is None:
         return None
     rules, said = remember(user)

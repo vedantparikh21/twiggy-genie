@@ -80,7 +80,8 @@ def get_menu(ctx: Context, restaurant_id: Annotated[str, Field(description="e.g.
     with session(ctx) as user:
         result = search.menu(user, restaurant_id)
         if result is None:
-            raise ToolError(f"UNKNOWN_RESTAURANT: no restaurant with id {restaurant_id}.")
+            raise ToolError(f"UNKNOWN_RESTAURANT: no restaurant with id {restaurant_id}. "
+                            "It may still exist: search_restaurants finds places by name and gives their id.")
         return result
 
 

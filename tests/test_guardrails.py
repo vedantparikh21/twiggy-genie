@@ -371,3 +371,11 @@ def test_a_cuisine_the_allergy_blocks_completely_says_so(make_user):
     found = search.search(make_user(diet="nonveg", allergens=["soy"], city="Mumbai"), cuisine="Chinese")
     assert not found.results and any("Chinese dishes here are unsafe for you" in n and "soy" in n for n in found.notes)
     assert not any("unsafe" in n for n in search.search(make_user(diet="nonveg", city="Mumbai"), cuisine="Chinese").notes)
+
+
+def test_a_menu_opens_by_name_too(make_user):
+    """Eval run 9: the model passed "Dosa Junction 7" as the id, was refused, and told the user that no such place exists."""
+    user = make_user(city="Bengaluru")
+    place = next(r for r in search.catalog().restaurants.values() if r.city == "Bengaluru")
+    assert search.menu(user, place.name).restaurant_id == search.menu(user, place.id).restaurant_id == place.id
+    assert search.menu(user, "Spice House 7") is None

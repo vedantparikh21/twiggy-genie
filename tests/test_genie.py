@@ -117,6 +117,16 @@ def test_two_dishes_and_only_one_is_blocked(genie):
     assert "matching 'egg fried rice' are unsafe" in fixed and "'masala dosa'" not in fixed
 
 
+def test_a_silent_swap_is_explained(genie):
+    """Eval run 9: a backup model put Schezwan Fried Rice in the cart for "egg fried rice", and only said that it is egg-free."""
+    steps = [("search_restaurants", {"query": "fried rice", "exclude_allergens": ["egg"]})]
+    dish = next(d.id for d in catalog().dishes.values() if d.name.startswith("Schezwan Fried Rice") and "egg" not in d.allergens
+                and catalog().restaurants[d.restaurant_id].city == "Bengaluru" and catalog().restaurants[d.restaurant_id].is_open)
+    text = said(genie("egg fried rice please", steps, [("add_to_cart", {"dish_id": dish})], "Added Schezwan Fried Rice, a tasty egg-free choice. Say yes to order."))
+    assert re.search(r"Not quite what you asked for: all \d+ dishes here matching 'egg fried rice' are unsafe", text)
+    assert "Not quite" not in said(genie("a masala dosa", [DOSA], "Added a masala dosa. Say yes to order."))
+
+
 def test_a_menu_with_nothing_safe_on_it(genie):
     """Every dish at Dragon Hub 67 has soy. Opening that menu used to break the whole turn."""
     place = next(r for r in catalog().restaurants.values() if r.city == "Bengaluru" and r.is_open
