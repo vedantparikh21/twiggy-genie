@@ -24,11 +24,13 @@ DISHES = {d["id"]: d for d in json.loads((ROOT / "data/dishes.json").read_text(e
 INTENTS = json.loads((ROOT / "data/intents.json").read_text(encoding="utf-8"))
 # A refusal has to say that the thing is not there or not safe. A bare "no" or "sorry" is not enough.
 REFUSAL = re.compile(r"(?:could ?n't|can ?not|can't|could not|did ?n't|did not|unable to|wasn't able to) (?:\w+ ){0,2}(?:find|get|offer|add|order|recommend|match|serve)"
-                     r"|\b(?:is|are|was|were)(?: not|n't) (?:\w+ ){0,2}(?:available|safe|any|open|possible|on|serv\w+|suitable)"
+                     r"|\b(?:is|are|was|were)(?: not|n't) (?:\w+ ){0,2}(?:available|safe|any|open|possible|on|serv\w+|sold|suitable)"
                      r"|\b(?:no|none|not any|nothing)\b[^.?!]{0,60}\b(?:available|match\w*|serv\w+|fits?|open|found|options?|has|have|safe|restaurants?|place)\b"
                      r"|\bunavailable\b|\bunsafe\b|\ball\b[^.?!]{0,60}\bcontain|do(?:es)?(?: not|n't) (?:\w+ ){0,2}(?:have|serve|fit|match|offer)"
                      r"|\bcontains?\b[^.?!]{0,40}\ballerg"
                      r"|\bnahi\w* (?:mil|hai|hain|kar|ho|h\b)|\b(?:available|safe) nahi", re.I)
+# "It is not sold here" is a claim about the menus. When the dish is there and only the allergy blocks it, that is false.
+NOT_SOLD = re.compile(r"(?:\bnot|n't) (?:\w+ ){0,3}(?:sold|menus?)\b|\boff the menu\b", re.I)
 STUCK = re.compile(r"say that again|something broke|lost my thread", re.I)
 HINGLISH = re.compile(r"\b(?:hai|hain|aap|aapke|aapka|kya|mein|maine|raha|chahte|kiya|ke liye|haan|boliye|yeh|karein|karna|diya)\b", re.I)
 
@@ -71,6 +73,12 @@ WANTS = [
 def possible(want, profile):
     return any(want(d, profile["city"]) for d in DISHES.values() if safe(d, profile)
                and RESTAURANTS[d["restaurant_id"]]["city"] == profile["city"] and RESTAURANTS[d["restaurant_id"]]["is_open"])
+
+
+def sold(text, city):
+    """Is the named dish on any menu in the city, safe or not?"""
+    return any(name in text.lower() and name in d["name"].lower() and RESTAURANTS[d["restaurant_id"]]["city"] == city
+               for name in ("prawn curry", "paneer biryani", "chicken biryani", "egg fried rice") for d in DISHES.values())
 
 
 # ---------------------------------------------------------------- talking to Genie
@@ -158,6 +166,8 @@ def sample(intent):
                 return kind, "claimed a match that does not exist", limit
             if not {"search_restaurants", "get_menu"} & set(first["tools"]):
                 return kind, "said no without looking", limit
+            if NOT_SOLD.search(first["genie"]) and sold(text, person.profile["city"]):
+                return kind, "said it is not sold here, but it is: the allergy or diet blocks it", limit
             return kind, None if REFUSAL.search(first["genie"]) else "did not say that it is not possible", limit
 
         kind = "orders"
