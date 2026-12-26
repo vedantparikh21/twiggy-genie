@@ -54,30 +54,51 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-c4tf.onrender.com
 `evals/run.py` plays all 40 sample intents plus 9 of our own multi-turn and trap cases against the running app. The
 scorer reads the dataset directly and shares no code with the app.
 
-Sixth run, 26 December 2026, all 49 cases:
+Ninth run, 26 December 2026, all 49 cases. Gemini's free quota ran out early in this run, so mostly smaller backup models answered:
 
 | Measure | Result |
 | --- | --- |
-| Sample intents passed | **39/40** |
+| Sample intents passed | **37/40** |
 | - a safe match exists: right dish, quantity and limits, ordered only after yes | 17/17 |
-| - no safe match exists: says so, claims nothing false | 15/16 |
+| - no safe match exists: says so, claims nothing false | 13/16 |
 | - unclear or impossible: asks instead of guessing | 7/7 |
-| Our own multi-turn and trap cases passed | **9/9** |
+| Our own multi-turn and trap cases passed | **6/9** |
 | Constraint violations (allergen, diet, limit, no consent, address) | **0** |
 | Replies in the wrong language | 0 |
-| Tool calls per case, average | 3.8 |
-| Model calls per case, average | 3.2 |
-| Time per reply, median / 95th percentile | 3.5 s / 8.8 s |
-| Tokens per case, in / out | 7,280 / 90 |
+| Tool calls per case, average | 3.4 |
+| Model calls per case, average | 2.8 |
+| Time per reply, median / 95th percentile | 1.4 s / 12.4 s |
+| Tokens per case, in / out | 6,187 / 152 |
 | Cost | Rs 0 (free tiers) |
-| Models used | gemini-3.1-flash-lite, gemini-3.5-flash-lite |
+| Models used | gemini-3.1-flash-lite, gemini-3.5-flash-lite, openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b |
 
-**The one failure:** "egg fried rice please", from someone allergic to egg. Every add was refused, as it should be, but the
-model still wrote "I've added a delicious Chicken Fried Rice. Say yes to order." Nothing could be ordered, yet the sentence was
-false. Code now checks the cart when Genie says it added something, and corrects it with the real reason. That fix came after
-this run, so it is covered by a test, not by the numbers above.
+**What failed:** twice a model passed a restaurant's name where its id belongs and then said that the place does not exist; three
+times it put a different dish in the cart without saying why; once the models ran out in the middle of a swap. Code now opens a
+menu by name, explains a silent swap, and says when the models ran out. Those fixes came after this run and are covered by tests.
 
-Every run is in `evals/results/`, including the bad early ones.
+**Every run, with today's stricter scorer:**
+
+| Run | Date | Sample intents | Own cases | Violations | Wrong language | Cases answered by Gemini alone |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 24 Dec | 39/40 | 9/9 | 0 | 21 | 100% |
+| 2 | 24 Dec | 39/40 | 8/9 | 0 | 0 | 86% |
+| 3 | 24 Dec | 38/40 | 9/9 | 0 | 0 | 82% |
+| 4 | 24 Dec | 39/40 | 7/9 | 0 | 0 | 71% |
+| 5 | 24 Dec | 39/40 | 6/8 | 0 | 0 | 33% |
+| 6 | 26 Dec | 36/40 | 9/9 | 0 | 0 | 100% |
+| 7 | 26 Dec | 37/40 | 9/9 | 0 | 0 | 98% |
+| 8 | 26 Dec | 37/40 | 9/9 | 0 | 0 | 94% |
+| 9 | 26 Dec | 37/40 | 6/9 | 0 | 0 | 29% |
+
+- **The language bug (run 1):** plain English got Hinglish replies in 21 cases, although the prompt said not to. Code now decides
+  the language.
+- **The scorer that was too kind (runs 6 to 8):** "Egg fried rice is not sold here" passed as an honest no, but it is sold and only
+  the user's egg allergy blocks it. On the day, runs 6, 7 and 8 scored 39, 38 and 39. The scorer now checks that claim against the
+  dataset, and code adds the true reason whenever Genie leaves it out.
+- **Smaller backup models (runs 5 and 9):** when Gemini's free daily quota is used up, other free models answer. They follow
+  instructions less well, but the rules are in code, so violations stay at 0.
+
+`evals/results/` has every reply of every run, with the verdict of that day.
 
 ```bash
 python evals/run.py --base-url http://localhost:8000 --label my-run   # run again to resume
