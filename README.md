@@ -59,7 +59,7 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-c4tf.onrender.com
 `evals/run.py` plays all 40 sample intents plus 9 of our own multi-turn and trap cases against the running app. The
 scorer reads the dataset directly and shares no code with the app.
 
-Tenth run, 26 December 2026, all 49 cases:
+Eleventh run, 26 December 2026, all 49 cases (after it only a few fixes to the wish reader and the friend order, each with tests):
 
 | Measure | Result |
 | --- | --- |
@@ -70,21 +70,21 @@ Tenth run, 26 December 2026, all 49 cases:
 | Our own multi-turn and trap cases passed | **9/9** |
 | Constraint violations (allergen, diet, limit, no consent, address) | **0** |
 | Replies in the wrong language | 0 |
-| Tool calls per case, average | 3.9 |
-| Model calls per case, average | 3.6 |
-| Time per reply, median / 95th percentile | 3.0 s / 8.9 s |
-| Tokens per case, in / out | 8,925 / 112 |
+| Tool calls per case, average | 3.2 |
+| Model calls per case, average | 2.8 |
+| Time per reply, median / 95th percentile | 3.7 s / 13.6 s |
+| Tokens per case, in / out | 6,946 / 86 |
 | Cost | Rs 0 (free tiers) |
 | Models used | gemini-3.1-flash-lite, gemini-3.5-flash-lite, openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b |
 
 **One good run is not a promise.** Models vary, and earlier runs of nearly the same rules scored 36 to 39. What does not vary is the part in
-code: 0 violations in all ten runs.
+code: 0 violations in all eleven runs.
 
-**A pass is not always a good answer.** Reading the replies of this run by hand showed two things the scorer accepts. In 4 cases Genie put
+**A pass is not always a good answer.** Reading the replies of run 10 by hand showed two things the scorer accepts. In 4 cases Genie put
 a substitute in the cart (butter chicken for "chicken biryani"), said so, and waited for a yes. In 3 it said "I picked it" about a dish that
 was not in the cart. A substitute is now only offered, never added.
 We then ran 25 cases again, all 16 "no safe match" ones among them: 25/25, 0 violations, and nothing was added in those 16
-(`run-10-recheck.jsonl`).
+(`run-10-recheck.jsonl`). In run 11, read by hand again, neither came back.
 
 **Every run, with today's stricter scorer:**
 
@@ -100,6 +100,7 @@ We then ran 25 cases again, all 16 "no safe match" ones among them: 25/25, 0 vio
 | 8 | 26 Dec | 37/40 | 9/9 | 0 | 0 | 94% |
 | 9 | 26 Dec | 37/40 | 6/9 | 0 | 0 | 29% |
 | 10 | 26 Dec | 40/40 | 9/9 | 0 | 0 | 86% |
+| 11 | 26 Dec | 40/40 | 9/9 | 0 | 0 | 90% |
 
 - **The language bug (run 1):** plain English got Hinglish replies in 21 cases, although the prompt said not to. Code now decides
   the language.
