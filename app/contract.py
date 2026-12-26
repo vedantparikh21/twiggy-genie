@@ -50,8 +50,9 @@ def pin(cart: Cart, *, diet=None, allergens=(), max_total=None, max_eta_minutes=
 
     `user_said` is True only when our own code read the number in the user's message."""
     said, raised = dict(cart.rules), {}
-    if diet and not (is_for_friend(said) and normalise_diet(diet) == own_diet and (about_me or not user_said)):
-        # In an order for a friend, "I am vegetarian" is about the user, and a model may echo the profile's diet: neither
+    echo = diet and own_diet and stricter_diet(normalise_diet(diet), own_diet) == own_diet and not user_said
+    if diet and not echo and not (is_for_friend(said) and normalise_diet(diet) == own_diet and about_me):
+        # In an order for a friend, "I am vegetarian" is about the user, and a model may echo the profile's diet or a looser one: neither
         # blocks the friend's dish. "Only veg please" and "she is vegetarian" do.
         said["diet"] = stricter_diet(normalise_diet(diet), said.get("diet"))
     tracked, untracked = read_allergens(allergens)

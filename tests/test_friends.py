@@ -262,3 +262,9 @@ def test_the_answer_keeps_the_language_of_the_question(visitor):
     talk("kuch meetha dikhao", "Yahan meetha nahi hai.")
     assert offers(talk("chicken biryani", LEFT_OUT, "Nahi mila."))[0]["label"] == "Haan, dost ke liye hai"
     assert "friend mode on hai" in said(talk(agent.FRIEND))
+
+
+@pytest.mark.parametrize("diet", ["veg", "jain"])
+def test_a_diet_that_only_a_model_named_does_not_hide_the_question(visitor, diet):
+    first = visitor()("chicken biryani please", [("search_restaurants", {"query": "chicken biryani", "diet": diet})], "I left it out.")
+    assert offers(first)  # seen on the live site: the model said "veg" for a Jain user
