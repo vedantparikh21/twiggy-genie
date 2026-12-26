@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from app.catalog import catalog
 from app.guard import read_allergens
 from app.wish import asks_only_to_order, claims_an_order, is_yes, language, orders_by_name, read
 
@@ -158,3 +159,64 @@ def test_claims_of_a_placed_order(said, claim):
 @pytest.mark.parametrize("text", ["teekha nahi chahiye, paneer", "तीखा नहीं चाहिए, पनीर दो", "I don't want spicy, chicken please", "nothing spicy"])
 def test_not_spicy_is_never_read_as_spicy(text):
     assert (read(text).min_spice, read(text).max_spice) == (None, 2)
+
+
+@pytest.mark.parametrize("text,price,minutes", [
+    ("don't spend more than 300", 300, None), ("I don't want to pay more than Rs 250", 250, None), ("the total should not cross 300", 300, None),
+    ("it shouldn't exceed 300", 300, None), ("the bill must not go over 1,200", 1200, None), ("without going over 500", 500, None),
+    ("under three hundred", 300, None), ("teen sau tak", 300, None), ("300 se zyada nahi", 300, None), ("तीन सौ से ज्यादा नहीं", 300, None),
+    ("I only have 300", 300, None), ("300 ka budget hai", 300, None), ("300 is my limit", 300, None), ("keep it to 400", 400, None),
+    ("it should not take more than 30 minutes", None, 30), ("don't make me wait longer than 40 min", None, 40), ("don't cross the 45 min mark", None, 45),
+    ("Dil bole biryani, jeb bole ₹300!", 300, None), ("jeb bole 30 minutes", None, 30),
+    ("biryani under three hundred fifty", 350, None), ("don't spend more than two hundred and fifty", 250, None), ("under one thousand two hundred", 1200, None),
+    ("ek hazaar paanch sau tak", 1500, None), ("saadhe teen sau tak", 350, None), ("साढ़े तीन सौ तक", 350, None), ("teen sau pachas ke andar", 350, None),
+    ("under two hundred and two dosas", 200, None), ("I can't spend over 300 today", 300, None), ("chicken 65 at most 300", 300, None), ("300 at most", 300, None),
+    ("I only have 300 for lunch", 300, None), ("I only have 300 rupees", 300, None),
+    ("डोसा 30 मिनट से पहले चाहिए", None, 30), ("आधे घंटे से पहले खाना चाहिए", None, 30), ("पहले 30 मिनट में डोसा भेजो", None, 30), ("30 minute se pehle chahiye", None, 30),
+    ("dosa under three hundred and forty five", 345, None), ("get me a dosa in 40 tops", None, 40), ("deliver in 30 at most", None, 30),
+    ("it should not take more than 30 minutes", None, 30), ("I can't wait more than 40 minutes", None, 40), ("don't make me wait longer than 40 min", None, 40),
+    # none of these sets a limit
+    ("I haven't eaten in over 3 hours, please hurry", None, None), ("I won't be free for more than 45 minutes", None, None),
+    ("I just got Rs 100 cashback, order a masala dosa", None, None), ("I just got 200 rupees off, get me a masala dosa", None, None),
+    ("40 minute pehle order kiya tha", None, None),
+    ("I just have 45 guests coming, a dosa please", None, None), ("I just got 80% off, a dosa please", None, None), ("we just have 30 students here", None, None),
+    ("I just got 200 off coupon, order a dosa", None, None), ("keep it at 100% veg", None, None), ("I don't mind more than 45 minutes", None, None),
+    ("I don't care if it takes more than 45 minutes", None, None), ("I'm not in a hurry more than 40 minutes is fine", None, None),
+    ("I want more than 300", None, None), ("isn't it more than 300?", None, None), ("I don't mind paying more than 300", None, None), ("not more than 2 plates", None, None),
+    ("don't add more than 3 items", None, None), ("I want more than 30 minutes", None, None), ("I don't care if it goes over 300", None, None)])
+def test_a_limit_said_as_what_not_to_do(text, price, minutes):
+    assert (read(text).max_total, read(text).max_eta_minutes) == (price, minutes)
+
+
+@pytest.mark.parametrize("text,price,quantity", [
+    ("teen sau ke andar biryani", 300, None), ("तीन सौ के अंदर बिरयानी", 300, None), ("do sau tak dosa", 200, None), ("five hundred max dosa", 500, None),
+    ("do dosa teen sau ke andar", 300, 2), ("ek dosa teen sau ke andar", 300, 1)])
+def test_an_amount_in_words_is_no_number_of_plates(text, price, quantity):
+    assert (read(text).max_total, read(text).quantity) == (price, quantity)
+
+
+def test_a_yes_to_dessert_in_hindi_does_not_order():
+    assert not asks_only_to_order("डोसा जोड़ दिया है। मीठे में गुलाब जामुन लेना हो तो हाँ बोल दीजिए।")
+
+
+@pytest.mark.parametrize("text", ["मुझे सी फूड से एलर्जी है", "सी-फूड से एलर्जी है", "sea food se allergy hai", "allergic to sea food"])
+def test_a_seafood_allergy_in_two_words(text):
+    assert read(text).allergens == ["seafood"]
+
+
+def test_no_hindi_food_word_loses_its_allergy():
+    from app.hindi import _WORDS
+    from app.options import _base
+    words = {w for d in catalog().dishes.values() for w in _base(d.name).lower().split()} | {"seafood", "egg", "anda", "peanut"}
+    for hindi, latin in _WORDS.items():
+        if latin in words:
+            for said in ("मुझे {} से एलर्जी है", "मुझे {} से एलर्जी होती है, कुछ मीठा दिखाओ", "मैं {} से एलर्जिक हूँ"):
+                assert read(said.format(hindi)).allergens, said.format(hindi)
+    assert set(read("मुझे चॉकलेट और मूंगफली से एलर्जी है").allergens) >= {"chocolate"}
+    assert read("mujhe kisi cheez se allergy nahi hai").allergens == read("kisi cheez se allergy hai").allergens == []
+
+
+@pytest.mark.parametrize("text,diet", [("मैं शाकाहारी हूँ पर अंडे खाता हूँ", "eggetarian"), ("शाकाहारी खाना, अंडे चलेंगे", "eggetarian"),
+                                       ("एक थाली शाकाहारी और अंडे की बिरयानी", None), ("मैं शाकाहारी हूँ", "veg")])
+def test_vegetarian_with_eggs_in_hindi(text, diet):
+    assert read(text).diet == diet

@@ -41,6 +41,19 @@ _WORDS = {
     "मेरा": "mera", "मेरी": "meri", "मेरे": "mere", "मैंने": "maine", "पहला": "pehla", "पहली": "pehli",
     "दूसरा": "doosra", "दूसरी": "doosri", "तीसरा": "teesra", "तीसरी": "teesri", "अलावा": "alawa",
     "प्यास": "thirsty", "लगी": "hai", "मन": "mann", "यार": "yaar", "मिलेगी": "milegi", "हैं": "hain",
+    "ज्यादा": "zyada", "ज़्यादा": "zyada", "ऊपर": "upar", "होना": "hona", "सौ": "sau", "हजार": "hazaar", "हज़ार": "hazaar", "पांच": "paanch", "पाँच": "paanch", "छह": "chhe",
+    "सात": "saat", "आठ": "aath", "पचास": "pachas", "साढ़े": "saadhe", "साढ़े": "saadhe", "सवा": "sava", "पौने": "paune", "नौ": "nau", "भाई": "bhai", "बहन": "behen", "मेहमान": "mehmaan", "अच्छे": "acche", "अच्छा": "accha", "मीठे": "meethe", "मीठी": "meethi", "मिठाई": "mithai", "खाता": "khata", "खाती": "khati", "चलेंगे": "chalenge", "चलेगा": "chalega",
+    # cuisines, and the words of every dish name (a test checks that none is missing)
+    "साउथ": "south", "नॉर्थ": "north", "इंडियन": "indian", "इण्डियन": "indian", "चाइनीज": "chinese", "चाइनीज़": "chinese", "स्ट्रीट": "street", "फूड": "food", "फ़ूड": "food",
+    "हेल्दी": "healthy", "सी फूड": "seafood", "सी फ़ूड": "seafood", "सी-फूड": "seafood", "सी-फ़ूड": "seafood", "डेजर्ट": "dessert", "डेज़र्ट": "dessert", "डेजर्ट्स": "desserts", "डेज़र्ट्स": "desserts", "दम": "dum", "हैदराबादी": "hyderabadi", "मैसूर": "mysore",
+    "मेदु": "medu", "मेदू": "medu", "रवा": "rava", "लेमन": "lemon", "जीरा": "jeera", "राइस": "rice", "कढ़ाई": "kadai", "कड़ाही": "kadai", "कढ़ाही": "kadai", "मंचूरियन": "manchurian",
+    "शेजवान": "schezwan", "फ्राइड": "fried", "फ्राई": "fry", "हक्का": "hakka", "काठी": "kathi", "कुंग": "kung", "पाओ": "pao", "ग्रिल्ड": "grilled", "बाउल": "bowl", "बोल": "bol",
+    "क्विनोआ": "quinoa", "सलाद": "salad", "स्प्राउट्स": "sprouts", "अंकुरित": "sprouts", "कस्टर्ड": "custard", "फ्रूट": "fruit", "ड्राई": "dry", "चॉकलेट": "chocolate", "चिक्की": "chikki",
+    "करी": "curry", "सांभर": "sambar", "सांबर": "sambar", "साम्भर": "sambar", "रोगन": "rogan", "जोश": "josh", "मखनी": "makhani", "चेट्टिनाड": "chettinad", "आलू": "aloo", "टिक्का": "tikka",
+    "मिलेट": "millet", "बिरियानी": "biryani", "डोसे": "dosa", "पूड़ी": "puri", "वडा": "vada", "परांठा": "paratha", "पनीर": "paneer", "चिली": "chilli", "स्पाइसी": "spicy", "नॉन": "non",
+    "सबसे": "sabse", "सस्ता": "sasta", "सस्ती": "sasti", "सस्ते": "saste", "पहले": "pehle", "वाला": "wala", "वाली": "wali", "वाले": "wale", "सिर्फ़": "sirf", "केवल": "sirf",
+    "सा": "sa", "कौनसा": "kaunsa", "कौनसे": "kaunse", "दिखाइए": "dikhaiye", "दिखाइये": "dikhaiye", "दिखाना": "dikhana",
+    "दोस्त": "dost", "लिए": "liye", "लिये": "liye",
     "उपलब्ध": "available", "अवेलेबल": "available", "सुझाव": "suggestion", "कौन": "kaun",
 }
 _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
@@ -49,7 +62,8 @@ _KNOWN = re.compile(r"(?<![\u0900-\u097F])(?:" + "|".join(sorted(_WORDS, key=len
 
 
 def to_latin(text: str) -> str:
-    return _KNOWN.sub(lambda m: _WORDS[m.group()], text.translate(_DIGITS)).replace("।", ".")
+    text = _KNOWN.sub(lambda m: _WORDS[m.group()], text.translate(_DIGITS)).replace("।", ".")
+    return re.sub(r"\bsea[ -]food\b", "seafood", text)
 
 
 _CONSONANTS = dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ", (

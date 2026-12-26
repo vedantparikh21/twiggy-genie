@@ -11,7 +11,7 @@ from .wish import Wish, read, sets_quantity
 NOTE = "(Basic mode: my AI model is resting, so short, plain wishes work best.) "
 _CUISINES = {"chinese": "Chinese", "south indian": "South Indian", "north indian": "North Indian",
              "street food": "Street Food", "healthy": "Healthy", "light": "Healthy", "seafood": "Seafood",
-             "dessert": "Desserts", "sweet": "Desserts", "meetha": "Desserts"}
+             "dessert": "Desserts", "sweet": "Desserts", "meeth": "Desserts", "mithai": "Desserts"}
 # "no peanuts, a dosa": what follows "no" is unwanted only up to the next pause or request.
 _AVOIDED = re.compile(r"\b(?:no|not|without|allergic to|avoid|bina)\b.*?(?=[,.;!?]|\b(?:but|get|give|want|please|under|order|add)\b|$)")
 _REMOVE = re.compile(r"\b(?:remove|cancel|delete|drop|hatao|hata do|nahi chahiye|(?:don'?t|do not) want)\b")

@@ -22,11 +22,17 @@ _NUM = r"(\d{1,3}(?:,\d{2})*,\d{3}(?!\d)|\d++(?:\.\d++)?+)(?:\s*(k|thousand|haza
 _NOT_MONEY = (r"(?!\s*-?\s*(?:min|hour|hr|ghant|km|star|people|person|log\b|plate|k?cal|roti|piece|item|dish|spice|gram|ml\b"
               r"|am\b|pm\b|o'?clock)|\s*(?:-|to)\s*\d{1,3}\s*-?\s*(?:min|hour|hr|ghant))")  # nor "30 to 40 min"
 _A_PRICE_FOLLOWS = rf"\s*(?:{_CURRENCY}\s*|(?=[3-9]\d|\d{{3}}|\d{{1,2}},\d|\d[\d.]*\s*k\b))\d[\d,]*+(?:\.\d++)?+(?:\s*k\b)?{_NOT_MONEY}"
+# "don't spend more than 300", "it should not cross 300": a limit said as something not to do
+_NO = r"\b(?:(?!isn't|aren't|wasn't|didn't)\w+n't|dont|cant|wont|doesnt|shouldnt|mustnt|not|never|cannot|without)"  # and not the "nt" of "want"
+_NOT_OVER = (rf"{_NO}\s+(?:(?:want|to|be|spend|spending|pay|paying|go|going|cost|costing|let|it|the|total|bill|price|get|give|anything|something|me|a|dish|order)\s+){{0,6}}"
+             r"(?:more than|over|above|beyond|past|exceed(?:ing)?|cross(?:ing)?)|\bkeep (?:it|the total|the bill|the price|this) (?:to|at|around)|\b(?:only|just) (?:have|got|spend)")
 _MONEY = re.compile(
     rf"(?:\b(?:under|below|within|less than|cheaper than|up\s?to|max(?:imum)?|(?:not|no) more than|at most|"
-    rf"budget(?:\s+is|\s+of)?|limit(?:\s+is|\s+to|\s+of)?|raise\b[^.,;]{{0,30}}?\bto)|<=?)\s*({_CURRENCY}?)\s*{_NUM}{_NOT_MONEY}"
-    rf"|({_CURRENCY}?)\s*\b{_NUM}\s*({_CURRENCY}?)\s*(?:ke\s+|se\s+)?(?:(?:andar|neeche|niche|kam|tak|or less)\b"
-    rf"|(?:under|max)\b(?!{_A_PRICE_FOLLOWS}))")  # "for 4 under 1000": the 4 is not the price
+    rf"{_NOT_OVER}|"
+    rf"(?:jeb|pocket|budget) bole|budget(?:\s+is|\s+of)?|limit(?:\s+is|\s+to|\s+of)?|raise\b[^.,;]{{0,30}}?\bto)|<=?)\s*({_CURRENCY}?)\s*{_NUM}{_NOT_MONEY}"
+    rf"|({_CURRENCY}?)\s*\b{_NUM}\s*({_CURRENCY}?)\s*(?:ke\s+|se\s+)?(?:(?:andar|neeche|niche|kam|tak|or less|max(?:imum)? hai"
+    rf"|(?:zyada|jyada|upar|oopar)\s+(?:ka\s+|ki\s+|kuch\s+)?(?:nahi|nahin|mat|na)|(?:ka|is my|is the) (?:budget|limit|max(?:imum)?))\b"
+    rf"|(?:under|max|tops|at most)\b(?!{_A_PRICE_FOLLOWS}))")  # "for 4 under 1000": the 4 is not the price
 _NOT_A_PRICE = re.compile(r"(?:\bnot|\bspice|\brat(?:ing|ed)|\bstars?|\blevel)(?:\s+(?:is|of|level))?\s*$")
 _ARRIVING = re.compile(r"\b(?:deliver\w*|arriv\w*|reach\w*|here|ready|come|comes|home)(?:\s+it)?\s*$")
 
@@ -34,10 +40,34 @@ _TIME_WORDS = [(r"\b(?:one|an|1) (?:and a half hours?|hour and a half)\b|\bdedh 
                (r"\bhalf an hour\b|\ba(?:a)?dh[ae] ghant[ae]\b", "30 min"), (r"\b(?:an|one|ek) (hour|ghant[ae])\b", r"1 \1")]
 _TIME = re.compile(r"\b(\d{1,3}(?:\.\d{1,2})?)\s*-?\s*(?:hours?|hrs?|ghant[ae])\b(?:\s*(?:and|aur)?\s*(\d{1,2})\s*min)?"
                    r"|\b(\d{1,3})\s*-?\s*min(?:ute|at)?s?\b")
-_NOT_A_LIMIT = re.compile(r"\b(?:ago|pehle|took|taken|taking|waited|waiting|last (?:time|order)|yesterday|why|too long|be home)\b")
+_NOT_A_LIMIT = re.compile(r"\b(?:ago|(?:min(?:ute)?s?|ghant[ae]|hours?) pehle|took|taken|taking|waited|waiting|last (?:time|order)|yesterday|why|too long|be home)\b")
 _COMPLAINT = re.compile(r"\b(?:already|(?:it'?s|has|have) been|running late)\b(?!.*\b(?:in|within|under) \d)")
 _CHANGES = re.compile(r"\b(?:raise|increase|extend|change|make it|up ?to|within|under|max|in|fine|ok|okay|then|allow|can wait|instead|tak|andar)\b")
+_AT_MOST = re.compile(rf"{_NO}\s+(?:(?:take|takes|taking|be|cost|want|to|wait|waiting|make|me|us|it|that|this|the|food|order|delivery|dish|come|arrive|go|cross|let|any|should|much)\s+){{0,5}}(?:more than|over|above|longer than)\s*$")  # "should not take more than 30 minutes"
 _AT_LEAST = re.compile(r"(?:\bafter|\bat ?least|\bover|\babove|(?<!not )(?<!no )\bmore than)\s*$")
+
+
+_UNITS = {w: n for n, words in enumerate(("one a ek", "two do", "three teen", "four char chaar", "five paanch panch", "six chhe chhah", "seven saat", "eight aath", "nine nau"), 1)
+          for w in words.split()}
+_TENS = {w: n * 10 for n, words in enumerate(("ten", "twenty bees", "thirty tees", "forty chalis chaalis", "fifty pachas pachaas", "sixty", "seventy sattar", "eighty assi", "ninety nabbe"), 1)
+         for w in words.split()}
+_UNIT, _TEN = "|".join(_UNITS), "|".join(_TENS)
+_NUMBER = re.compile(  # "three hundred and fifty", "ek hazaar paanch sau", "saadhe teen sau"
+    rf"(?<!-)\b(?:(saadhe|sadhe|sava|paune) )?(?:({_TEN})[ -])?({_UNIT}) (hundred|sau|thousand|hazaa?r)\b"
+    rf"(?:(?: and| aur)? ({_UNIT}) (?:hundred|sau)\b)?(?:(?: and| aur)? ({_TEN})\b(?!\s*-?\s*min)(?:[ -](one|two|three|four|five|six|seven|eight|nine)\b(?! hundred))?)?")
+
+
+def _in_digits(t: str) -> str:
+    """Amounts said in words. The whole amount is read or none of it: "ek hazaar paanch sau" is no limit of 500."""
+    def value(m) -> str:
+        part = {"saadhe": .5, "sadhe": .5, "sava": .25, "paune": -.25}.get(m[1], 0)
+        size = 100 if m[4] in ("hundred", "sau") else 1000
+        return str(int((_TENS.get(m[2], 0) + _UNITS[m[3]] + part) * size + 100 * _UNITS.get(m[5], 0) + _TENS.get(m[6], 0) + _UNITS.get(m[7], 0)))
+    return _NUMBER.sub(value, t)
+
+
+# "I only have 300" is a limit, "I just have 45 guests" is not: after these words the number must stand alone.
+_STANDS_ALONE = re.compile(rf"\s*(?:$|{_CURRENCY}|[.,;!?]|(?:for (?!\d)|to spend|left|today|tonight|on me|with me|and|so|but|please|max|total)\b)")
 
 
 def _price(t: str) -> tuple[int | None, int | None]:
@@ -48,9 +78,11 @@ def _price(t: str) -> tuple[int | None, int | None]:
         number, thousand = (m[2], m[3]) if m[2] else (m[5], m[6])
         value = int(float(number.replace(",", "")) * (1000 if thousand else 1))
         currency = m[1] or m[4] or m[7]
-        if _NOT_A_PRICE.search(before):
+        if _NOT_A_PRICE.search(before) or not (currency or thousand or _STANDS_ALONE.match(t[m.end():])) and re.match(r"(?:keep|only|just) ", m[0]):
             continue
-        if not currency and not thousand and _ARRIVING.search(before):
+        if re.match(rf"\s*(?:{_CURRENCY})?\s*(?:off|cashback|cash back|coupon|discount|refund|back|extra|from)\b", t[m.end():]):
+            continue  # "I just got Rs 100 cashback"
+        if not currency and not thousand and (_ARRIVING.search(before) or m[5] and value <= 120 and re.search(r"\b(?:in|within)\s*$", before)):  # "in 40 tops"
             minutes = value
         elif value >= 30 or (currency and value):  # "max 2 rotis" is not Rs 2
             price = value
@@ -64,7 +96,7 @@ def _minutes(t: str) -> int | None:
         if _NOT_A_LIMIT.search(clause) or _COMPLAINT.search(clause):
             continue
         for m in _TIME.finditer(clause):
-            if not _AT_LEAST.search(clause[:m.start()]):
+            if _AT_MOST.search(clause[:m.start()]) or not _AT_LEAST.search(clause[:m.start()]):
                 return int(m[3]) if m[3] else int(float(m[1]) * 60) + int(m[2] or 0) or None
     return None
 
@@ -99,7 +131,7 @@ _AVOID = [re.compile(p) for p in (
     rf"\b{_LISTED}\s+(?:makes?|gives?)\s+(?:me|my|us|him|her|them)\b",
     rf"\b({_FULL}(?:(?:{_SEP}|\s+){_FULL})*+)[\s-]*(?:(?:se|ki|ka|ke)\s+)?(?:al+erg(?:y|ies|ic)|intoleran(?:t|ce))\b")]
 _ODD_ALLERGENS = {"fish", "sesame", "til", "mustard", "mushroom", "coconut", "corn", "celery", "kiwi", "strawberry", "banana",
-                  "mango", "tomato", "garlic", "onion", "msg", "chickpea", "lentil", "besan", "sulphite", "sulfite"}
+                  "mango", "tomato", "garlic", "onion", "msg", "chickpea", "lentil", "besan", "sulphite", "sulfite", "chocolate"}
 # Food on this menu that people can be allergic to, though the word alone is usually a wish.
 _INGREDIENTS = {"chicken", "mutton", "meat", "rice", "paneer", "aloo", "potato", "gobi", "palak", "rajma", "dal"}
 _NAMED = _any(_ODD_ALLERGENS | _INGREDIENTS)
@@ -113,7 +145,7 @@ _DENIED = re.compile(  # "no allergies", "not allergic to nuts"
 _ALLERGY = re.compile(r"\b(?:al+erg(?:ic|y|ies)|intoleran(?:t|ce)(?=\s+(?:to|of)\b))\b(\s*:|\s+(?:to|of|is|are|include)\b)?")
 _LEAD = re.compile(r"^[\s:=\-]*+(?:(?:to|of|is|are|include|both|all|any|some|the|hai|hain|and|also|from)\b[\s:]*+)*+")
 _NOT_ALLERGENS = set("""my an any no the have food severe your with and or a i is so because of this that it bad mild some known
-    every without mujhe mera meri mere usko koi bad serious what which has had mention mentioned se to anything something everything many few other""".split())
+    every without mujhe mera meri mere usko koi bad serious what which has had mention mentioned se to anything something everything many few other cheez chiz kisi kuch kis usse isse inse unse""".split())
 
 
 @functools.cache
@@ -160,11 +192,13 @@ def _allergies(t: str) -> set[str]:
     for word, allergen in (("eggless", "egg"), ("celiac", "gluten"), ("coeliac", "gluten")):
         if re.search(rf"\b{word}\b", t):
             found.add(allergen)
-    for m in re.finditer(r"\b([a-z]{3,})[\s-]+(?:(?:se|ki|ka|ke)\s+)?al+erg(?:y|ies|ic)\b", t):  # "sesame allergy"
+    for m in re.finditer(r"\b([a-z]{3,})[\s-]+(?:(?:(se)|ki|ka|ke)\s+)?al+erg(?:y|ies|ic)\b", t):  # "sesame allergy"
         word, after = m[1], t[m.end():]
         if re.match(r"\s*hai [a-z ]{3,30} se\b", after) and word not in _ODD_ALLERGENS:
             continue  # "one dosa, allergy hai peanut se"
-        if re.fullmatch(_NAMED, word):  # an allergy whatever follows, except "allergy friendly" and "allergic to nuts"
+        if m[2] and word not in _NOT_ALLERGENS and not lookup_allergen(word):
+            named = True  # "chocolate se allergy hoti hai", whatever follows
+        elif re.fullmatch(_NAMED, word):  # an allergy whatever follows, except "allergy friendly" and "allergic to nuts"
             named = not re.match(r"[\s-]*(?:friendly|safe|free|info\w*|details?|to|of)\b", after)
         else:
             named = (word not in _NOT_ALLERGENS and not lookup_allergen(word) and not (word in _dish_words() and t[:m.start()].endswith("no "))
@@ -192,7 +226,7 @@ def _allergies(t: str) -> set[str]:
 
 # ---------------------------------------------------------------- everything else
 
-_MEAT = r"\b(?:chicken|mutton|fish|prawn|crab|rogan|meat|seafood|non[\s-]?veg|egg|anda|murg)"
+_MEAT = r"\b(?:chicken|mutton|fish|prawn|crab|rogan|meat|seafood|non[\s-]?veg|egg|and[ae]\b|murg)"
 _NO_MEAT = re.compile(rf"(?:{_NEVER}|\bnot\s+|\bnever\s+){_FILL}{_MEAT}\w*(?:{_SEP}{_FILL}{_MEAT}\w*)*+")
 _NO_FLESH = re.compile(rf"(?:{_NEVER}|\b(?:not|never|nothing)\s+){_FILL}(?:meat|non[\s-]?veg\w*)"
                        r"|\b(?:meat|maas|non[\s-]?veg\w*)\s+(?:(?:khana|bilkul|bhi|kabhi)\s+){0,2}(?:nahi|nahin|mat)\b")
@@ -225,7 +259,7 @@ def _clean(text: str) -> str:
 
 
 def read(text: str) -> Wish:
-    t = _clean(text)
+    t = _in_digits(_clean(text))
     wish = Wish()
     wish.max_total, arriving = _price(t)
     wish.max_eta_minutes = _minutes(t) or arriving
@@ -235,7 +269,7 @@ def read(text: str) -> Wish:
     for pattern in (_NO_MEAT, _NO_FLESH, _NO_EGGS, *_AVOID):  # "vegetarian, no eggs, no chicken" does not ask for either
         liked = pattern.sub(" ", liked)
     vegetarian = re.search(rf"{_NOT}\b(?:vegetarians?|pure veg|only veg|sirf veg|veg only|veg food only|shakahari|vegan|(?:i am|i'm|im) (?:a )?veg)\b", t)
-    eats_eggs = re.search(r"\b(?:eats?|have|take) eggs?\b|\beggs? (?:is |are )?(?:ok|okay|fine|allowed)\b", liked)
+    eats_eggs = re.search(r"\b(?:eats?|have|take) eggs?\b|\beggs? (?:is |are )?(?:ok|okay|fine|allowed)\b|\band[ae] (?:(?:bhi|to) )?(?:khat[aie]|chaleg[ai]|chalenge|theek|ok)\b", liked)
     if eats_eggs and vegetarian or re.search(rf"{_NOT}\beggetarian\b", t):
         wish.diet = "eggetarian"
     elif not re.search(_MEAT, liked):  # "one vegetarian thali and a chicken biryani" must not ban the chicken
@@ -336,6 +370,45 @@ def claims_a_pick(said: str) -> bool:
     """"I picked the khichdi." True only if it is in the cart, which the caller checks."""
     return re.search(r"\bi(?:'ve| have| just)? (?:picked|added|chosen|chose|selected)\b|^(?:added|picked)\b"
                      r"|\b(?:add|pick|select|choose) kar (?:di|liy|li)\w*|\bchun[aei]? (?:hai|liya|li)\b", _clean(said)) is not None
+
+
+_DID = r"(?:added|changed|updated|swapped|replaced|removed|increased|reduced|cleared|emptied)"
+
+
+def claims_a_change(said: str) -> bool:
+    """"I added a second dosa", "Removed the dosa", "Your cart now has 2". The caller knows whether the cart really changed.
+    A sentence about a limit, or about why something was picked earlier, claims nothing new."""
+    now = [s for s in _sentences(said) if "?" not in s
+           and not re.search(r"\b(?:because|since|earlier|budget|limit|price|allerg\w*|diet|time|minutes?|preferences?|nothing|choose from|options?|ideas?)\b", s)]
+    return any(claims_a_pick(s) or re.search(
+        rf"\bi(?:'ve| have)?(?: (?:just|also|now|already|successfully|gone ahead and))* (?:{_DID}|made it)\b|^\W*(?:(?:sure|done|okay|ok|great)\W+)?{_DID}\b"
+        rf"|\b(?:has|have) been {_DID}\b|\b{_DID}\W*$|\bcart now (?:has|contains|includes)\b|\byou now have\b"
+        r"|(?:\b(?:hata|badal|jod|daal|dal)|हटा|बदल|जोड़|जोड़|डाल) (?:di|diya|diye|दिया|दी|दिए)(?!\w)", s) for s in now)
+
+
+_FRIEND = (r"(?:friends?|dost(?:on)?|yaar|guests?|mehmaan|colleagues?|roommate|neighbou?r|brother|sister|bhai|behen|cousin|wife|husband|partner|girlfriend|boyfriend"
+           r"|mom|mother|mummy|dad|father|papa|son|daughter|kids?|child(?:ren)?|uncle|aunty?|someone else|somebody else)")
+_FOR_FRIEND = (rf"(?:for (?:(?:a|my|our|the|mere|meri) )?(?:(?:best|good|old|little|small|younger|elder|big) )?{_FRIEND}"
+               rf"|(?:(?:mere|meri|ek|kisi|apne|apni) )?(?:(?:chote|choti|bade|badi) )?{_FRIEND} (?:ke|k) (?:liye|lie))\b")
+_JUST_SAYING = r"(?:(?:yes|yeah|yep|haan|han|ji|ok|okay|sure|please|thanks|thank you|it'?s|it is|this is|that is|that'?s|ye|yeh|hi|hai|a treat|actually)\b)"
+
+
+def is_for_a_friend(text: str) -> bool:
+    """A plain answer to "is it for a friend?" and nothing else, like `is_yes`: "a dosa for my wife" is a new wish."""
+    t = " ".join(re.sub(r"[^\w\s']", " ", _clean(text)).split())
+    return "?" not in text and re.fullmatch(rf"(?:{_JUST_SAYING}\s*)*+{_FOR_FRIEND}\s*(?:{_JUST_SAYING}\s*)*+", t) is not None
+
+
+def mentions_a_friend(text: str) -> bool:
+    """"Yes for my friend, she is allergic to dairy": more than a plain answer. "No, not for my friend" is none."""
+    t = _clean(text)
+    return re.search(rf"\b{_FOR_FRIEND}|\b(?:my|mera|mere|meri) {_FRIEND}\b", t) is not None and not re.search(
+        r"^\W*(?:no|nah|nope|nahi|nahin|never)\b|\b(?:not|never) for\b|n't for\b|\b(?:liye|lie) (?:nahi|nahin|mat)\b", t)
+
+
+def asks_for_more(text: str) -> bool:
+    """"Something sweet for my friend" is a new wish, not an answer."""
+    return re.search(r"\b(?:some(?:thing)?|anything|else|get|give|order|want|need|show|find|kuch|kuchh|chahiye|dikha\w*|cancel|instead)\b", _clean(text)) is not None
 
 
 def says_not_sold(said: str) -> bool:
