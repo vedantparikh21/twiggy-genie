@@ -45,7 +45,10 @@ def _best_kitchen(user, wanted: list[tuple], rules, said: dict, open_only: bool 
             total = sum(d.price * q for _, d, _, q in kept)
             if total <= limit:
                 break
-        if not kept or total > limit:
+        while total > limit:  # still too much together: leave out the least similar, then the dearest
+            kept.remove(out := min(kept, key=lambda m: (m[0], -m[1].price * m[3])))
+            total -= out[1].price * out[3]
+        if not kept:
             continue
         eta = travel + max(d.prep_minutes for _, d, _, _ in kept)
         score = (sum(close for close, *_ in kept), -travel, r.rating)
@@ -72,7 +75,7 @@ def _offer(user, wanted: list[tuple], ordered: bool) -> tuple[str, list[dict]]:
     parts = ([f"the same: {', '.join(same)}"] if same else []) + ([f"something similar: {', '.join(near)}"] if near else [])
     text = f"{r.name} here has {', and '.join(parts)}, for Rs {total} in about {eta} min."
     if missing := [_plain(old.name) for old, _ in wanted if old not in [x[2] for x in kept]]:
-        text += f" No match there for {', '.join(missing)}."
+        text += f" No match there within your rules for {', '.join(missing)}."
     amounts = {}  # two old dishes can have the same match here
     for _, d, _, q in kept:
         amounts[d.id] = amounts.get(d.id, 0) + q
@@ -115,7 +118,7 @@ def moved(before, after, cart) -> dict:
         text.append(f"I stopped watching for {', '.join(gone)}: no kitchen here sells it.")
     offer = []
     if wanted:
-        said, offer = _offer(after, wanted, ordered)
+        said, offer = _offer(after, wanted, bool(running))
         text.append(said)
     chat["messages"] = [*chat["messages"], {"role": "assistant", "content": " ".join(text)}]
     chat["shown"], chat["pending"] = [], {"offer": offer, "ordered": ordered} if offer else None  # an old receipt must not stay armed

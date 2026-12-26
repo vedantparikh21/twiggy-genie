@@ -244,12 +244,22 @@ def test_an_edit_beside_a_reminder_is_not_lost(chat, monkeypatch):
 
 
 @pytest.mark.parametrize("said", ["stop reminding me but don't cancel my order", "don't cancel my order", "order cancel mat karo",
+                                  "मेरा ऑर्डर कैंसल न करो", "ऑर्डर रद्द ना करें", "क्या मेरा ऑर्डर कैंसल हो गया?", "मेरा ऑर्डर कैंसल क्यों हुआ?",
+                                  "kya mera order cancel ho gaya?", "did you cancel my order?",
                                   "ping me when pizza is available, and please don't cancel my order"])
 def test_an_order_is_not_cancelled_by_asking_to_keep_it(chat, monkeypatch, said):
     at(monkeypatch, 12)
     chat.say("idli sambar"), chat.say("yes")
     chat.say(said)
     assert chat.get("/api/orders").json()[0]["status"] != "CANCELLED"
+
+
+@pytest.mark.parametrize("said", ["cancel my order", "मेरा ऑर्डर कैंसल करो", "order cancel kar do", "can you cancel my order", "please cancel the order"])
+def test_an_order_is_cancelled_by_asking(chat, monkeypatch, said):
+    at(monkeypatch, 12)
+    chat.say("idli sambar"), chat.say("yes")
+    chat.say(said)
+    assert chat.get("/api/orders").json()[0]["status"] == "CANCELLED"
 
 
 def test_one_verb_can_cancel_both(chat, monkeypatch):

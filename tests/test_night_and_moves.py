@@ -73,6 +73,13 @@ def test_the_kitchen_suits_the_whole_wish(make_user, monkeypatch):
             assert any(d.spice_level >= 3 and d.jain_friendly for d in catalog().menus[place.id])
 
 
+def test_a_wish_for_meat_names_a_kitchen_that_has_some(make_user, monkeypatch):
+    at(monkeypatch, 3)
+    said = night.answer(make_user(diet="nonveg", city="Pune"), "I want non veg food", wish.read("I want non veg food"), "English")
+    place = next(r for r in catalog().restaurants.values() if f": {r.name} wakes up" in said)
+    assert any(d.veg_type == "nonveg" for d in catalog().menus[place.id])
+
+
 def test_no_line_while_something_is_open(make_user, monkeypatch):
     at(monkeypatch, 13)
     assert night.answer(make_user(city="Mumbai"), "I'm hungry", wish.read("I'm hungry"), "English") is None
@@ -115,8 +122,21 @@ def test_the_wish_survives_two_moves(chat):
 def test_a_diet_said_for_an_order_holds_for_its_offer(chat):
     chat.move("Bengaluru")
     chat.say("I am jain, one medu vada"), chat.say("yes")  # placing it clears the diet from the contract
-    chat.move("Delhi")
-    assert "Vada Pav" not in chat.get("/api/chat").json()["messages"][-1]["content"]
+    assert "Vada Pav" not in chat.move("Delhi")["moved"]["text"]
+    chat.move("Hyderabad"), chat.say("yes")  # taking one offer on the way does not loosen the next
+    assert "Vada Pav" not in chat.move("Delhi")["moved"]["text"]
+
+
+def test_a_kitchen_that_can_do_part_of_it_is_offered(chat, monkeypatch):
+    at(monkeypatch, 20)
+    chat.move("Pune")
+    for dish, quantity in (("D2507", 3), ("D2514", 2)):
+        chat.post("/api/cart/items", json={"dish_id": dish, "quantity": quantity}).raise_for_status()
+    chat.say("keep it under 632 rupees")
+    moved = chat.move("Mumbai")["moved"]
+    assert moved["offer"] and "No match there within your rules for" in moved["text"]
+    chat.say("yes")
+    assert 0 < chat.cart()["total"] <= 632
 
 
 def test_two_dishes_with_one_match_are_added_up(chat):

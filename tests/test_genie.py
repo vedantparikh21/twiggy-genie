@@ -99,6 +99,12 @@ def test_a_false_claim_of_adding_is_corrected(genie):
     assert "your cart is empty" not in said(genie("a dosa", [DOSA], "I've added a dosa. Say yes to order."))
 
 
+@pytest.mark.parametrize("text,reply", [("I am allergic to soy", "I've added soy to your allergies for this order."),
+                                        ("hi", "Hello! Let me know if you would like to order.")])
+def test_nothing_is_corrected_when_no_dish_was_refused(genie, text, reply):
+    assert "could not add" not in said(genie(text, reply))
+
+
 def test_yes_only_counts_straight_after_a_receipt(genie):
     genie("a dosa", [DOSA], "Say yes to order.")
     genie("is it spicy?", "Yes, 4 of 5. Want something milder?")

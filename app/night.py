@@ -54,8 +54,11 @@ def answer(user, text: str, wished, language: str) -> str | None:
         return None  # Genie must say that the menus do not track it
     most, words = limits.get("max_total"), search._words(dish)
 
+    meat = re.search(r"\bnon[\s-]*veg", plain)
+
     def fits(d) -> bool:
         return (not blocked_reasons(d, rules) and words <= search._have(d.id)
+                and (not meat or d.veg_type == "nonveg")
                 and (not most or d.price * (wished.quantity or 1) <= most)
                 and (wished.min_spice is None or d.spice_level >= wished.min_spice)
                 and (wished.max_spice is None or d.spice_level <= wished.max_spice))

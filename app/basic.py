@@ -21,6 +21,12 @@ KEEP = re.compile(r"\b(?:don'?t|do not|never|not)\s+(?:(?:want|you|to|please|eve
                   r"|\b(?:(?:my|the|mera|meri) )?(?:order )?(?:cancel|remove|delete|drop) (?:mat|na|nahi|nahin)\b(?: kar\w*)?(?! hu[ai])")
 
 
+# "Did you cancel my order?", "order cancel ho gaya?", "cancel kyon hua?" ask about an order. They are not a request.
+_ASKS_IF_CANCELLED = re.compile(r"^\s*(?:why|when|did|was|has|have|is (?:my|the|it))\b[^,.;!?]*\bcancel"
+                                r"|\b(?:kyu|kyun|kyon|kab) cancel (?:ho|hua|hui|kiya)\b"
+                                r"|\bcancel (?:kyu|kyun|kyon|kab|ho ga\w+|hua|hui|hai)\b")
+
+
 def dish_words(text: str) -> str:
     """The words of a message that appear in dish names."""
     known = {w for d in catalog().dishes.values() for w in search._words(d.name)} - {"veg", "special", "regular", "large", "combo"}
@@ -40,7 +46,7 @@ def cuisine_in(text: str) -> str | None:
 
 async def reply(turn, user, text: str, wish: Wish) -> str:
     t, kept = KEEP.subn(" ", to_latin(text.lower().replace("’", "'")))
-    if re.search(r"\b(?:track|status|where(?:'s| is))\b.*\border\b|\border kahan\b", t):
+    if re.search(r"\b(?:track|status|where(?:'s| is))\b.*\border\b|\border kahan\b", t) or _ASKS_IF_CANCELLED.search(t):
         ok, order = await turn.call("track_order")
         return NOTE + (f"Order {order['order_id']} is {order['status'].replace('_', ' ').lower()}." if ok
                        else "You have no orders yet.")
@@ -65,6 +71,9 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
     if re.match(r"\s*(?:is|are|does|do you|was|why|how)\b", t):
         return NOTE + "I can't answer questions in this mode, but every dish shows its price, spice and time. What shall I find for you?"
 
+    if kept and words and any(search._words(words) <= search._words(x["name"]) for x in cart["lines"]) \
+            and not re.search(r"\b(?:add|more|another|extra|get|give|want|aur|chahiye)\b", t):  # "dosa cancel mat karo"
+        return NOTE + "All right, I have not cancelled or removed anything."
     if wish.quantity and not (exact or words or cuisine):
         if not cart["lines"]:
             return NOTE + "Your cart is empty. What would you like, and how many?"

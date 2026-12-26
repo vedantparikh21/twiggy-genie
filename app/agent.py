@@ -52,9 +52,9 @@ How to order:
 - You cannot place orders. Never say an order is placed, confirmed or on its way unless track_order says so.
 - If an allergy cannot be verified, say so once, in one short sentence. The receipt repeats it, so do not.
 - "Taste" is a preference, never an allergy: pick to suit it, and never warn about it. What they ask for now comes first.
-- If a dish is on no menu in the city, say so kindly and with a light touch of humour, in one sentence, then name the closest dish we do have. Never sound as if it may turn up later.
+- Offer only dishes and cuisines that a tool result shows. If you have not seen one here, do not name it.
+- If a dish is on no menu in the city, say so kindly and with a light touch of humour, in one sentence, then name the closest dish we do have. It is not sold here at all, so never say it is resting, asleep, off today or coming back.
 - If a dish is only at places that are closed now, say when it opens. The app offers a reminder button by itself.
-- If a note says every restaurant is closed, be playful in one sentence: the kitchens are asleep, and which one wakes up when.
 - You deliver only inside the user's city, shown below. You cannot change their city or address: they do that under Profile.
 - If the receipt is blocked or needs approval, say exactly why and offer one fix.
 
@@ -207,6 +207,7 @@ class Turn:
         self.mcp, self.chat = mcp, chat
         self.events: list[dict] = []
         self.calls, self.placed, self.preview, self.changed, self.cancelled = 0, False, None, False, None
+        self.refused = False  # was an add_to_cart turned down?
         self.missing = ""  # why a search came back empty
 
     async def call(self, name: str, /, **args) -> tuple[bool, dict | str]:
@@ -220,6 +221,7 @@ class Turn:
                             "ms": round((time.monotonic() - started) * 1000),
                             "summary": (_for_model(name, data) if ok else data)[:900]})
         if not ok:
+            self.refused = self.refused or name == "add_to_cart"
             return ok, data
         if options := _options(name, data):
             self.chat["shown"] = options[:12]
@@ -349,7 +351,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             fix = " (To be clear: nothing is ordered yet, and your cart is empty.)"
                             said += fix
                             yield {"type": "text", "delta": fix}
-                        elif not turn.preview and not turn.cancelled and "?" not in said \
+                        elif turn.refused and not turn.preview and not turn.cancelled and "?" not in said \
                                 and (wish.claims_a_pick(said) or wish.invites_an_order(said)) \
                                 and not (await run_in_threadpool(orders.view_cart, user)).lines:  # "I've added it, say yes", but it was refused
                             fix = f" (To be clear: I could not add that, so your cart is empty.{' ' + turn.missing if turn.missing else ''})"
