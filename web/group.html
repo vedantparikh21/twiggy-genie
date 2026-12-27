@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order together, Twiggy Genie</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪔</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700&family=Mukta:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header><h1>Twiggy <span>Genie</span></h1></header>
+  <main id="group">
+    <h2 id="title">One moment…</h2>
+    <p id="lead"></p>
+    <form id="join" class="card" hidden>
+      <label>Your name <input name="name" maxlength="20" required autocomplete="given-name"></label>
+      <div id="join-fields"></div>
+      <p class="hint">The friend who invited you sees your name, diet and allergies on the receipt.</p>
+      <p class="error" role="alert"></p>
+      <button class="primary">Show me the menu</button>
+    </form>
+    <p id="left-out" class="hint" hidden></p>
+    <div id="menu" class="dishes"></div>
+  </main>
+  <footer id="mine" hidden><div id="picks" aria-live="polite"></div></footer>
+  <script src="/static/common.js"></script>
+  <script src="/static/group.js"></script>
+</body>
+</html>

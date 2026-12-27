@@ -5,8 +5,10 @@ import re
 from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
-from . import config
+from . import auth, config
 from .catalog import catalog
 from .db import Cart, Session, User
 from . import wish
@@ -95,6 +97,18 @@ def create_user(profile: Profile, email=None, password_hash=None, is_eval=False)
         s.flush()
         s.add(Cart(user_id=user.id, items={}, rules={}))
     return user
+
+
+def make_demo_logins() -> None:
+    """The test logins of the README, made once. A profile that somebody changed later is left as it is."""
+    for email, profile in config.DEMO_LOGINS.items():
+        with Session() as s:
+            if s.scalar(select(User.id).where(User.email == email)):
+                continue
+        try:
+            create_user(Profile(**profile), email=email, password_hash=auth.hash_password(config.DEMO_PASSWORD), is_eval=True)
+        except IntegrityError:  # a second instance was faster
+            pass
 
 
 def update_profile(user_id: int, profile: Profile) -> User:

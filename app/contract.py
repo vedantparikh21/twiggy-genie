@@ -11,12 +11,23 @@ import time
 from sqlalchemy import update
 
 from . import config, schemas
-from .db import Cart, Confirmation, Session, now
+from .db import Cart, Confirmation, Group, Session, now
 from .catalog import catalog
 from .guard import Rules, diet_violation, normalise_diet, read_allergens, stricter_diet
 
 LIMITS = ("max_total", "max_eta_minutes")
 HEALTH = ("allergens", "untracked")
+
+
+class Refusal(Exception):
+    """A request we turn down, with a code a program can read and a hint a model can follow."""
+
+    def __init__(self, code: str, message: str, hint: str = ""):
+        super().__init__(message)
+        self.code, self.message, self.hint = code, message, hint
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.message} {self.hint}".strip()
 
 
 def load_cart(s, user, lock: bool = False) -> Cart:
@@ -31,6 +42,11 @@ def load_cart(s, user, lock: bool = False) -> Cart:
 def void_confirmations(s, user) -> None:
     s.execute(update(Confirmation).where(
         Confirmation.user_id == user.id, Confirmation.used_at.is_(None)).values(used_at=now()))
+
+
+def close_group(s, user, order_id: str | None = None) -> None:
+    """The group order ends: it was placed, or the user started over. See group.py."""
+    s.execute(update(Group).where(Group.user_id == user.id, Group.closed_at.is_(None)).values(closed_at=now(), order_id=order_id))
 
 
 def rules_for(user, cart: Cart) -> Rules:
@@ -121,8 +137,11 @@ def clear_cart(user, keep_allergies: bool = False) -> None:
     allergies it was told about stay: only the user, on the website, can clear those."""
     with Session.begin() as s:
         cart = load_cart(s, user, lock=True)
+        if keep_allergies:
+            keep_friends(s, user)
         kept = {k: v for k, v in cart.rules.items() if k in HEALTH} if keep_allergies else {}
         cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, kept, None, None
+        close_group(s, user)
         void_confirmations(s, user)
 
 
@@ -132,7 +151,16 @@ def leave_cart(user) -> None:
         cart = load_cart(s, user, lock=True)
         cart.rules = {k: v for k, v in cart.rules.items() if k not in ("asked_raise", "for_friend")}
         cart.items, cart.restaurant_id, cart.approval_hash = {}, None, None
+        close_group(s, user)
         void_confirmations(s, user)
+
+
+def keep_friends(s, user) -> None:
+    """Friends chose from this kitchen, so an assistant cannot throw their dishes away. The user can, on the website."""
+    from .group import friends_in
+    if any(f.items for f in friends_in(s, user)):
+        raise Refusal("FRIENDS_ARE_ORDERING", "Friends have dishes in this cart.",
+                      "Only the user can end the group order, in the cart on the website. Dishes from the same restaurant can still be added.")
 
 
 def describe(rules: Rules, said: dict) -> schemas.AppliedRules:

@@ -133,6 +133,30 @@ class Chat(Base):
     pending: Mapped[dict | None] = mapped_column(JSON)          # what a plain "yes" would now mean
 
 
+class Group(Base):
+    """A cart that is open for friends. See group.py."""
+    __tablename__ = "group_orders"
+    code: Mapped[str] = mapped_column(String(24), primary_key=True)  # the secret in the link
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    opened_at: Mapped[datetime] = mapped_column(default=now)
+    closed_at: Mapped[datetime | None]
+    order_id: Mapped[str | None]
+
+
+class GroupMember(Base):
+    """One friend, with their own diet, allergies and dishes."""
+    __tablename__ = "group_members"
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    code: Mapped[str] = mapped_column(ForeignKey("group_orders.code"), index=True)
+    number: Mapped[int]
+    name: Mapped[str]  # untrusted text: shown on the user's page, never given to a tool or a model
+    diet: Mapped[str]
+    allergens: Mapped[list] = mapped_column(JSON)
+    untracked: Mapped[list] = mapped_column(JSON)
+    items: Mapped[dict] = mapped_column(JSON)  # {dish_id: quantity}
+    removed: Mapped[bool] = mapped_column(default=False)
+
+
 class Reminder(Base):
     """"Ping me when khichdi is available." See reminders.py."""
     __tablename__ = "reminders"

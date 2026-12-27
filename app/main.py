@@ -12,7 +12,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy.exc import OperationalError
 from starlette.concurrency import run_in_threadpool
 
-from . import api, auth, chat
+from . import accounts, api, auth, chat
 from .catalog import catalog
 from .db import init_db
 from .mcp_server import mcp
@@ -58,6 +58,7 @@ def create_app() -> FastAPI:
             try:
                 init_db()
                 catalog()
+                accounts.make_demo_logins()
                 break
             except OperationalError:
                 if attempt == 4:
@@ -93,13 +94,18 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Refusal)
     async def refused(_: Request, exc: Refusal):
-        status = 404 if exc.code in ("UNKNOWN_DISH", "ORDER_NOT_FOUND") else 409
+        status = 404 if exc.code in ("UNKNOWN_DISH", "ORDER_NOT_FOUND", "NO_SUCH_GROUP") else 409
         return JSONResponse({"code": exc.code, "message": exc.message, "hint": exc.hint}, status)
 
     @app.head("/", include_in_schema=False)
     @app.get("/", include_in_schema=False)
     def home():
         return FileResponse(WEB / "index.html")
+
+    @app.head("/g/{code}", include_in_schema=False)
+    @app.get("/g/{code}", include_in_schema=False)
+    def friends_page(code: str):
+        return FileResponse(WEB / "group.html", headers={"Referrer-Policy": "no-referrer"})  # the address holds the secret
 
     app.mount("/static", StaticFiles(directory=WEB), name="static")
     app.mount("/", mcp_app)  # serves /mcp

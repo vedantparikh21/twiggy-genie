@@ -115,10 +115,10 @@ def _for_model(name: str, data: dict) -> str:
 
 
 def _cart_text(cart: dict) -> str:
-    if not cart["lines"]:
+    if not cart["lines"] and not cart["friends"]:
         return "empty"
-    lines = "; ".join(f"{x['quantity']} x {x['name']} ({x['dish_id']}, Rs {x['unit_price']} each, spice {x['spice_level']})"
-                      for x in cart["lines"])
+    lines = "; ".join([f"{x['quantity']} x {x['name']} ({x['dish_id']}, Rs {x['unit_price']} each, spice {x['spice_level']})" for x in cart["lines"]]
+                      + [f"{x['friend']} added {x['quantity']} x {x['name']} (Rs {x['unit_price']} each, not yours to change)" for x in cart["friends"]])
     return f"{lines}; from {cart['restaurant_name']} ({cart['restaurant_id']}); total Rs {cart['total']}; {cart['eta_minutes']} min"
 
 
@@ -195,7 +195,7 @@ def _state(user, chat: dict) -> str:
     ]
     if past:
         usual = Counter((x.dish_id, x.name, o.restaurant_name) for o in past if o.status != "CANCELLED"
-                        for x in o.lines if _in_city(x.dish_id, user.city))
+                        for x in o.lines if not x.friend and _in_city(x.dish_id, user.city))
         if usual:
             (dish_id, name, place), times = usual.most_common(1)[0]
             lines.append(f"Their usual: {name} ({dish_id}) from {place}, ordered {times} time(s).")
@@ -271,7 +271,7 @@ class Turn:
     async def add(self, **args) -> tuple[bool, dict | str]:
         """add_to_cart, always followed by the receipt."""
         ok, data = await self.call("add_to_cart", **args)
-        if ok and data["lines"]:
+        if ok and (data["lines"] or data["friends"]):
             return await self.call("preview_order")
         return ok, data
 
@@ -413,7 +413,7 @@ async def run_turn(app, user, token: str, text: str) -> AsyncIterator[dict]:
                             yield {"type": "text", "delta": fix}
                         elif not turn.preview and not turn.cancelled and "?" not in said \
                                 and (turn.refused and wish.claims_a_pick(said) or (turn.refused or basic.dish_words(said)) and wish.invites_an_order(said)) \
-                                and not (await run_in_threadpool(orders.view_cart, user)).lines:  # "I've added it, say yes", but it was refused
+                                and not (await run_in_threadpool(orders.view_cart, user)).restaurant_id:  # "I've added it, say yes", but it was refused
                             nothing_added = True
                             fix = "I could not add that, so your cart is empty." if turn.refused else "Your cart is empty, so there is nothing to order yet."
                             fix = f" (To be clear: {fix}{' ' + turn.missing if turn.missing else ''})"
@@ -606,7 +606,7 @@ async def _pick(turn: Turn, user, chat: dict, dish_id: str, quantity: int) -> tu
     asked = f"{str(quantity) + ' x ' if quantity > 1 else ''}{dish.name} from {place.name}"
     added, question, button = _tapped(chat)
     cart = await run_in_threadpool(orders.view_cart, user)
-    if cart.lines and cart.restaurant_id != place.id:
+    if cart.lines and not cart.friends and cart.restaurant_id != place.id:
         return asked, question.format(dish=dish.name, place=place.name, other=cart.restaurant_name), {
             "offer": [{"dish_id": dish_id, "quantity": quantity}], "replaces": button}
     ok, data = await turn.add(dish_id=dish_id, quantity=quantity)
@@ -670,6 +670,9 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
     cart = await run_in_threadpool(orders.view_cart, user)
     if cart.lines and re.search(r"\b(?:swap|replace|instead|change|badal\w*)\b", text.lower()):
         state += f"\nThis changes the cart. Search with query \"{cart.restaurant_name}\" first: a swap must come from the same restaurant."
+    if cart.friends or re.search(r"\b(?:group|together|friends|dosto\w*|saath)\b", to_latin(text.lower())):
+        state += ("\nGroup order: with a dish in the cart, the user taps \"Order with friends\" under it and shares the link. Friends add their own dishes "
+                  "there. You cannot make that link, add friends or change their dishes.")
     if must_act:
         state += "\nThis message already says enough to act on. Do not ask a question first: use a tool now."
     language = _language(chat, text)

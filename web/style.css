@@ -137,6 +137,25 @@ aside h2 { font-size: 1.25rem; margin-bottom: .5rem; }
 .total { display: flex; justify-content: space-between; font-weight: 600; margin: .7rem 0; }
 #cart .primary { width: 100%; }
 
+.quiet { width: 100%; margin-top: .5rem; }
+.friend { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.friend .sum { display: flex; justify-content: space-between; gap: .7rem; }
+.group-box { margin-top: .8rem; padding: .8rem; border: 1px dashed var(--leaf); border-radius: 10px; display: grid; gap: .5rem; }
+.group-box .row { justify-content: start; margin: 0; }
+.group-box .hint { margin: 0; }
+.button { border: 1px solid var(--line); border-radius: 8px; padding: .4rem .8rem; background: var(--panel); color: inherit; text-decoration: none; }
+
+/* the page behind a friend's link */
+#group { flex: 1; overflow-y: auto; width: min(100%, 60rem); margin: 0 auto; padding: 1.5rem 1rem 2rem; }
+#group h2 { font-size: 1.9rem; color: var(--leaf); overflow-wrap: anywhere; }
+#join { max-width: 28rem; }
+#join .primary { width: 100%; }
+#menu .dish { background: var(--panel); border: 1px solid var(--line); border-bottom-width: 4px; border-radius: 8px; grid-template-rows: auto auto auto 1fr auto; align-content: stretch; }
+#menu .dish.veg { border-bottom-color: var(--leaf); } #menu .dish.egg { border-bottom-color: var(--marigold); } #menu .dish.nonveg { border-bottom-color: var(--chilli); }
+#menu .stepper { padding-top: .4rem; } #menu .wide { width: 100%; }
+#mine { background: var(--panel); border-top: 1px solid var(--line); padding: .8rem 1rem; }
+#picks { width: min(100%, 58rem); margin: 0 auto; display: grid; gap: .4rem; max-height: 25dvh; overflow-y: auto; }
+
 dialog { width: min(34rem, calc(100vw - 2rem)); color: inherit; }
 dialog::backdrop { background: #18281e99; }
 dialog pre { font: .8rem/1.45 var(--mono); background: var(--ink); color: #e9f0e4; padding: .8rem; border-radius: 8px; overflow-x: auto; }

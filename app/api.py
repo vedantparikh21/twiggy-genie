@@ -2,13 +2,13 @@
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import accounts, auth, config, contract, moves, orders, schemas, search
+from . import accounts, auth, config, contract, group, moves, orders, schemas, search
 from .db import Session, User
 
 router = APIRouter(prefix="/api")
@@ -199,6 +199,45 @@ def cart_items(body: CartItem, user: User = Depends(current_user)):
         contract.end_friend_order(user)
         return orders.view_cart(user)
     return cart
+
+
+@router.post("/group", dependencies=[limit(20)])
+def start_group(user: User = Depends(logged_in_user)):
+    """A link for friends to add their own dishes to this cart. Only a person can open one, never an assistant."""
+    return group.start(user)
+
+
+@router.get("/group")
+def group_status(user: User = Depends(logged_in_user)):
+    return group.status(user) | {"cart": orders.view_cart(user)}
+
+
+@router.delete("/group", response_model=schemas.CartOut)
+def stop_group(user: User = Depends(logged_in_user)):
+    group.stop(user)
+    return orders.view_cart(user)
+
+
+@router.delete("/group/friends/{number}", response_model=schemas.CartOut)
+def remove_friend(number: int, user: User = Depends(logged_in_user)):
+    group.remove(user, number)
+    return orders.view_cart(user)
+
+
+# The friend's side needs no account: the secret link lets them in, and their own key opens only their own dishes.
+@router.get("/join/{code}")
+def see_group(code: accounts.Word, x_friend_key: accounts.Word | None = Header(None)):
+    return group.see(code, x_friend_key)
+
+
+@router.post("/join/{code}", status_code=201, dependencies=[limit(20)])
+def join_group(code: accounts.Word, body: group.Friend):
+    return group.join(code, body)
+
+
+@router.post("/join/{code}/items", dependencies=[limit(90, per_user=True)])
+def pick_dish(code: accounts.Word, body: group.Pick, x_friend_key: accounts.Word | None = Header(None)):
+    return group.pick(code, x_friend_key, body)
 
 
 @router.post("/orders/preview", response_model=schemas.PreviewOut)

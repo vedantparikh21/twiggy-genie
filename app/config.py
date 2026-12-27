@@ -23,6 +23,12 @@ DEFAULT_BUDGET = 500
 LARGE_ORDER_LIMIT = 2000                        # above this we always ask again
 CONFIRMATION_TTL_SECONDS = 300
 FRIEND_HOURS = 2                                # an order "for a friend" that is never placed ends by itself
+GROUP_HOURS = 3                                 # friends can change a group order this long
+GROUP_SIZE = 8
 MAX_QUANTITY = 20
 EVAL_CLOCK_HOUR = 20                            # test-token and guest users always see 8 PM IST
+# Public test logins, listed in the README. They hold nothing private and, like guests, always see 8 PM.
+DEMO_PASSWORD = "wish-granted"
+DEMO_LOGINS = {"veg@twiggy.example": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500},
+               "jain@twiggy.example": {"diet": "jain", "allergens": [], "city": "Mumbai", "budget": 500}}
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"

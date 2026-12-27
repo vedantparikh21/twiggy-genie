@@ -111,7 +111,7 @@ def moved(before, after, cart) -> dict:
     if (pending := chat["pending"] or {}).get("offer") and not pending.get("ordered"):  # moved twice in a row: the same wish
         wanted = wanted or [(dishes[x["dish_id"]], x["quantity"]) for x in pending["offer"]]
     ordered = not wanted and bool(running)
-    wanted = wanted or [(dishes[x.dish_id], x.quantity) for o in running[:1] for x in o.lines]
+    wanted = wanted or [(dishes[x.dish_id], x.quantity) for o in running[:1] for x in o.lines if not x.friend]
     if before.address and not after.address:
         text.append(f"I will deliver to the city centre until you add your {after.city} address in your profile.")
     if gone := _drop_reminders(after):

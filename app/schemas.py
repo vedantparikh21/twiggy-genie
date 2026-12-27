@@ -75,13 +75,20 @@ class CartLine(BaseModel):
     line_total: int
     spice_level: int
     allergens: list[str]
+    friend: str | None = Field(None, description="In a group order: whose dish this is, e.g. 'Friend 1'. Empty for the user's own.")
+
+    @classmethod
+    def of(cls, dish, quantity: int, friend: str | None = None) -> "CartLine":
+        return cls(dish_id=dish.id, name=dish.name, quantity=quantity, unit_price=dish.price, line_total=dish.price * quantity,
+                   spice_level=dish.spice_level, allergens=dish.allergens, friend=friend)
 
 
 class CartOut(BaseModel):
     restaurant_id: str | None
     restaurant_name: str | None
     lines: list[CartLine]
-    total: int
+    friends: list[CartLine] = Field([], description="Dishes that friends added from the user's shared link. Only they, or the user on the website, can change these.")
+    total: int = Field(description="In rupees, the friends' dishes included")
     eta_minutes: int | None
     applied_rules: AppliedRules
 

@@ -21,21 +21,21 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(candidate.hex(), digest)
 
 
-def _digest(token: str) -> str:
+def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 def issue_token(user_id: int, kind: str) -> str:
     token = f"twg_{secrets.token_urlsafe(32)}"
     with Session.begin() as s:
-        s.add(Token(token_hash=_digest(token), user_id=user_id, kind=kind,
+        s.add(Token(token_hash=digest(token), user_id=user_id, kind=kind,
                     expires_at=now() + TOKEN_LIFETIME[kind]))
     return token
 
 
 def revoke_token(token: str) -> None:
     with Session.begin() as s:
-        if row := s.get(Token, _digest(token)):
+        if row := s.get(Token, digest(token)):
             s.delete(row)
 
 
@@ -44,7 +44,7 @@ def user_for_token(token: str | None, kind: str | None = None) -> User | None:
     if not token:
         return None
     with Session() as s:
-        row = s.get(Token, _digest(token))
+        row = s.get(Token, digest(token))
         if row is None or row.expires_at < now() or (kind and row.kind != kind):
             return None
         return s.get(User, row.user_id)

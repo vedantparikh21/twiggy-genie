@@ -1,23 +1,10 @@
-// Genie's web app. No framework, no build step. All server text goes in through textContent.
-const $ = (id) => document.getElementById(id);
+// Genie's web app. No framework, no build step. Small helpers are in common.js.
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
-const DIETS = { veg: "Vegetarian", jain: "Jain", eggetarian: "Eggetarian", nonveg: "Non-veg" };
-const ALLERGENS = { peanut: "Peanut", tree_nut: "Tree nuts", dairy: "Dairy", gluten: "Gluten", soy: "Soy", egg: "Egg", shellfish: "Shellfish" };
-const COMMON = ["peanut", "tree_nut", "dairy", "gluten"];  // these get a button; every other allergy is typed
-const STAGES = { PLACED: "Placed", ACCEPTED: "Accepted", PREPARING: "Cooking", OUT_FOR_DELIVERY: "On its way", DELIVERED: "Delivered" };
 const STEPS = {
   search_restaurants: "looked for dishes", get_menu: "read a menu", add_to_cart: "changed the cart", view_cart: "checked the cart",
   preview_order: "checked the contract", place_order: "placed the order", track_order: "tracked the order", cancel_order: "cancelled the order",
 };
 const IDEAS = ["What can I get right now?", "Something spicy under ₹300 in 30 minutes", "Biryani for two", "Kuch meetha, under 200", "Order from Dosa Junction 7"];
-const picture = (name) => el("img", { src: `/static/dishes/${name.split(" (")[0].toLowerCase().replaceAll(" ", "-")}.svg`, alt: "", loading: "lazy", onerror: (e) => e.target.remove() });
-const rupees = (n) => "₹" + n.toLocaleString("en-IN");
-
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.filter((c) => c !== null && c !== undefined));
-  return node;
-}
 
 async function api(path, method = "GET", body) {
   const response = await fetch("/api" + path, {
@@ -26,14 +13,13 @@ async function api(path, method = "GET", body) {
   const data = await response.json().catch(() => ({}));
   if (response.status === 401 && path !== "/login") sessionEnded();
   if (!response.ok) {
-    const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg.replace("Value error, ", "")).join(" ") : data.detail;
-    throw Object.assign(new Error(detail || data.message || "That did not work. Please try again."), { status: response.status });
+    throw Object.assign(new Error(errorText(data)), { status: response.status });
   }
   return data;
 }
 
 function sessionEnded() {
-  closeStreams(); clearTimeout(bell);
+  closeStreams(); clearTimeout(bell); closeGroup();
   if ($("app").hidden) return;
   $("app").hidden = $("nav").hidden = true;
   $("welcome").hidden = false;
@@ -44,16 +30,12 @@ window.addEventListener("unhandledrejection", (e) => { if (!$("app").hidden) not
 
 // ---------- profile form (used on the welcome page and in the dialog)
 function profileFields(p = {}) {
-  const pills = (type, name, options, chosen) => el("div", { className: "pills" }, ...Object.entries(options).map(([value, label]) =>
-    el("label", {}, el("input", { type, name, value, checked: chosen.includes(value) }), el("span", { textContent: label }))));
   const typed = [...(p.allergens || []).filter((a) => !COMMON.includes(a)).map((a) => ALLERGENS[a].toLowerCase()), ...(p.untracked_allergens || [])];
   const city = el("select", { name: "city" }, ...CITIES.map((c) => el("option", { textContent: c, selected: c === p.city })));
   const address = el("input", { name: "address", maxLength: 300, placeholder: "City centre if left empty", value: p.address || "" });
   city.onchange = () => { if (address.value === p.address) address.value = ""; address.placeholder = `Your address in ${city.value}, or empty for the city centre`; };
   return el("div", {},
-    el("fieldset", {}, el("legend", { textContent: "I eat" }), pills("radio", "diet", DIETS, [p.diet || "veg"])),
-    el("fieldset", {}, el("legend", { textContent: "I am allergic to" }), pills("checkbox", "allergens", Object.fromEntries(COMMON.map((a) => [a, ALLERGENS[a]])), p.allergens || [])),
-    el("label", {}, "Other allergies, with commas", el("input", { name: "other", placeholder: "e.g. egg, soy, prawns, sesame", value: typed.join(", ") })),
+    dietField(p.diet || "veg"), ...allergyFields(p.allergens, typed.join(", ")),
     el("label", {}, "Taste", el("input", { name: "taste", maxLength: 200, placeholder: "e.g. not too spicy, less oil", value: p.taste || "" })),
     el("div", { className: "two" }, el("label", {}, "City", city),
       el("label", {}, "Usual budget (₹)", el("input", { name: "budget", type: "number", min: 1, max: 100000, value: p.budget || 500 }))),
@@ -63,7 +45,7 @@ function readProfile(form) {
   const data = new FormData(form);
   return {
     diet: data.get("diet"), city: data.get("city"), address: data.get("address"), taste: data.get("taste"), budget: Number(data.get("budget")) || 500,
-    allergens: [...data.getAll("allergens"), ...data.get("other").split(",").map((x) => x.trim()).filter(Boolean)],
+    allergens: readAllergies(data),
   };
 }
 
@@ -113,7 +95,7 @@ function showContract(rules) {
 }
 function showCart(cart) {
   showContract(cart.applied_rules);
-  if (!cart.lines.length) return $("cart").replaceChildren(el("p", { className: "hint", textContent: "Nothing here yet. Tell Genie what you want." }));
+  if (!cart.restaurant_name) { closeGroup(); return $("cart").replaceChildren(el("p", { className: "hint", textContent: "Nothing here yet. Tell Genie what you want." })); }
   const set = async (dish_id, quantity) => {
     const pressed = document.activeElement?.ariaLabel, steppers = () => [...$("cart").querySelectorAll(".stepper button")];
     steppers().forEach((b) => { b.disabled = true; });  // one change at a time, so no tap is lost
@@ -128,8 +110,51 @@ function showCart(cart) {
       el("div", { className: "stepper" },
         el("button", { textContent: "−", ariaLabel: `One less ${x.name}`, onclick: () => set(x.dish_id, x.quantity - 1) }), String(x.quantity),
         el("button", { textContent: "+", ariaLabel: `One more ${x.name}`, onclick: () => set(x.dish_id, x.quantity + 1) })))),
+    ...friendsDishes(cart.friends),
     el("div", { className: "total" }, el("span", { textContent: `Total, about ${cart.eta_minutes} min` }), el("span", { textContent: rupees(cart.total) })),
-    el("button", { className: "primary", textContent: "Review order", onclick: () => send("Review my order") }));
+    el("button", { className: "primary", textContent: "Review order", onclick: () => send("Review my order") }), groupBox());
+}
+
+// ---------- group order: friends add their own dishes from a link. The server calls them "Friend 1"; their names stay on this page
+let group = null, groupTimer = 0;  // group: { code, names }
+const byName = (text) => text.replace(/\bFriend \d+\b/g, (x) => group?.names[x] || x);
+const friendsDishes = (lines) => [...new Set(lines.map((x) => x.friend))].map((who) => el("div", { className: "friend" },
+  el("div", { className: "sum" }, el("strong", { textContent: byName(who) }), el("button", { className: "link", textContent: "Remove", ariaLabel: `Remove ${byName(who)} and their dishes`,
+    onclick: async () => { showCart(await api("/group/friends/" + who.split(" ")[1], "DELETE")); staleReceipts(); } })),
+  ...lines.filter((x) => x.friend === who).map((x) => el("div", { className: "sum" }, el("span", { textContent: `${x.quantity} × ${x.name}` }), el("span", { textContent: rupees(x.line_total) })))));
+function groupBox() {
+  if (!group) return el("button", { className: "quiet", textContent: "Order with friends", onclick: async () => { await api("/group", "POST"); await checkGroup(); } });
+  const link = `${location.origin}/g/${group.code}`, joined = Object.values(group.names);
+  const copy = el("button", { textContent: "Copy link", onclick: async () => {
+    try { await navigator.clipboard.writeText(link); copy.textContent = "Copied"; } catch (e) { address.select(); }
+  } });
+  const address = el("input", { readOnly: true, value: link, ariaLabel: "Link for your friends", onfocus: (e) => e.target.select() });
+  return el("div", { className: "group-box" }, el("strong", { textContent: "Friends can add dishes with this link" }), address,
+    el("div", { className: "row" }, copy, el("a", { className: "button", target: "_blank", rel: "noopener", textContent: "WhatsApp",
+      href: "https://wa.me/?text=" + encodeURIComponent(`Add your food to our order: ${link}`) })),
+    el("p", { className: "hint", textContent: joined.length ? `Joined: ${joined.join(", ")}. You review and order for everybody.` : "Nobody has joined yet. This list updates by itself." }),
+    el("button", { className: "link", textContent: "End the group order", onclick: async () => { group = null; showCart(await api("/group", "DELETE")); staleReceipts(); } }));
+}
+function closeGroup() { clearTimeout(groupTimer); group = null; }
+let friendsSeen = "";
+async function checkGroup() {
+  clearTimeout(groupTimer);
+  if ($("app").hidden) return;
+  if (!busy && !document.hidden) {
+    const fresh = await api("/group").catch(() => null);
+    if (fresh && !busy) {
+      const { cart, ...now } = fresh, dishes = JSON.stringify(cart.friends), before = group;
+      group = now.code ? now : null;
+      if (before?.code === group?.code && dishes !== friendsSeen) {
+        staleReceipts();
+        if (!log.lastElementChild?.dataset.friends) note("Your friends changed the group order. Tap “Review order” when everybody is done.").dataset.friends = "yes";
+      }
+      if (dishes !== friendsSeen || JSON.stringify(before) !== JSON.stringify(group)) showCart(cart);
+      friendsSeen = dishes;
+      if (!group) return;
+    }
+  }
+  if (group) groupTimer = setTimeout(checkGroup, 5000);  // no group order, no polling
 }
 
 // ---------- chat
@@ -150,9 +175,9 @@ function receipt(p) {
   return el("div", { className: "receipt" },
     el("h3", { textContent: p.cart.restaurant_name }),
     el("div", { textContent: "To: " + p.delivery_address }), el("hr"),
-    ...p.cart.lines.map((x) => el("div", { className: "sum" }, el("span", { textContent: `${x.quantity} × ${x.name}` }), el("span", { textContent: rupees(x.line_total) }))),
+    ...[...p.cart.lines, ...p.cart.friends].map((x) => el("div", { className: "sum" }, el("span", { textContent: `${x.quantity} × ${x.name}${x.friend ? `, ${byName(x.friend)}` : ""}` }), el("span", { textContent: rupees(x.line_total) }))),
     el("hr"), el("div", { className: "sum" }, el("strong", { textContent: `Total, ${p.cart.eta_minutes} min` }), el("strong", { textContent: rupees(p.cart.total) })), el("hr"),
-    el("ul", {}, ...p.checks.map((c) => el("li", { className: c.passed ? "pass" : c.severity, textContent: c.detail.replaceAll("Rs ", "₹") }))),
+    el("ul", {}, ...p.checks.map((c) => el("li", { className: c.passed ? "pass" : c.severity, textContent: byName(c.detail.replaceAll("Rs ", "₹")) }))),
     el("div", { className: "stamp " + p.status, textContent: stamp }),
     action && el("button", { className: "primary", textContent: action, onclick: () => send("confirm this receipt", action) }));
 }
@@ -414,7 +439,8 @@ async function open() {
   log.replaceChildren(); showCart(past.cart); shelf = past.shelf;
   past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", ["confirm this receipt", "bring my cart here"].includes(m.content) ? "Yes" : m.content.replace(/ (Tap one, or t|Tap kijiye, ya |टैप कीजिए, या )/, (x) => x.startsWith(" Tap one") ? " T" : " ")));
   if (!past.messages.length) greet();
-  await showActiveOrder(); await checkReminders();
+  friendsSeen = JSON.stringify(past.cart.friends);
+  await showActiveOrder(); await checkReminders(); await checkGroup();
   if (past.messages.length) scroll();
 }
 open();
