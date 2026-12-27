@@ -226,6 +226,24 @@ def test_an_old_link_does_not_show_a_later_private_cart(host):
         assert (seen["state"], seen["restaurant_name"], seen["cuisine"], seen["menu"]) == ("closed", None, None, [])
 
 
+def test_an_expired_link_does_not_follow_a_later_private_order(host):
+    user, code = host()
+    with Session.begin() as s:
+        s.execute(update(Group).where(Group.code == code).values(opened_at=now() - timedelta(hours=9)))
+    assert group.see(code, None)["state"] == "expired" and group.see(code, None)["restaurant_name"] is None
+    orders.place_order(user, orders.preview_order(user).confirmation_id)
+    seen = group.see(code, None)
+    assert (seen["state"], seen["restaurant_name"], seen["order_status"]) == ("closed", None, None)
+
+
+def test_the_diet_for_everyone_also_holds_for_a_treat(host):
+    user, _ = host(diet="jain")
+    contract.remember(user, user_said=True, diet="veg")   # "only veg please, my friend is vegetarian"
+    contract.remember(user, user_said=True, diet="jain")  # "something jain for me too"
+    contract.for_friend(user)
+    refused("BLOCKED_BY_SAFETY_RULE", orders.add_to_cart, user, CHICKEN().id)
+
+
 def test_the_link_waits_while_the_cart_is_empty(host):
     user, code = host()
     key = join(code)
@@ -408,6 +426,10 @@ def test_basic_mode_knows_that_only_friends_have_dishes(client, monkeypatch):  #
     pick(code, join(code), CHICKEN())
     client.post("/api/cart/items", json={"dish_id": VEG().id, "quantity": 0, "mode": "set"})
     assert "Only your friends" in talk("make it two")
+    assert "Here is your order" in talk("ok order it")
+    own = VEG().name.split(" (")[0]
+    assert "I picked 1 x" in talk(f"get me a {own}")  # this kitchen first: a better rated one would be refused
+    client.post("/api/cart/items", json={"dish_id": client.get("/api/cart").json()["lines"][0]["dish_id"], "quantity": 0, "mode": "set"})
     assert "Nothing in your cart is ordered yet" in talk("cancel my order")
     assert [o["status"] for o in client.get("/api/orders").json()] == ["PLACED"]
     client.cookies.clear()

@@ -5,7 +5,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agent, llm
+from app import agent, auth, llm
 from app.catalog import catalog
 from app.main import create_app
 
@@ -50,7 +50,9 @@ def genie(client, monkeypatch):
         talk.script = script
         return [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")]
     talk.orders = lambda: client.get("/api/orders", headers=headers).json()
-    talk.reset = lambda: client.post("/api/chat/reset", headers=headers)
+    person = auth.issue_token(auth.user_for_token(token).id, "session")  # the same user, logged in on the website
+    talk.reset = lambda by=token: client.post("/api/chat/reset", headers={"Authorization": f"Bearer {by}"})
+    talk.person = person
     talk.cart = lambda: client.get("/api/cart", headers=headers).json()
     return talk
 
@@ -196,7 +198,9 @@ def test_new_wish_clears_the_contract_but_not_past_orders(genie):
     assert genie.cart()["applied_rules"]["max_total"] == 400
     genie("yes")
     genie("another dosa, no dairy", [DOSA], "ok")
-    genie.reset()
+    genie.reset()  # by an assistant's token: the allergy they said stays, only the user may clear it
+    assert genie.cart()["lines"] == [] and genie.cart()["applied_rules"]["excluded_allergens"] == ["dairy", "peanut"]
+    genie.reset(by=genie.person)
     cart = genie.cart()
     assert cart["lines"] == [] and cart["applied_rules"]["excluded_allergens"] == ["peanut"]
     assert len(genie.orders()) == 1

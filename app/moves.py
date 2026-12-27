@@ -4,7 +4,7 @@ import re
 
 from sqlalchemy import select
 
-from . import agent, config, contract, geo, orders, reminders, search
+from . import agent, config, contract, geo, group, orders, reminders, search
 from .catalog import catalog
 from .db import Reminder, Session
 from .guard import blocked_reasons, diet_violation
@@ -97,6 +97,7 @@ def _drop_reminders(user) -> list[str]:
 def moved(before, after, cart) -> dict:
     """Called after the profile is saved. `cart` is what was in it before. Placed orders are left alone: they are
     cooking for the address they were ordered to, and only the user may cancel them."""
+    shared = group.status(before)
     contract.leave_cart(after)
     chat = agent.load_chat(after)
     dishes = catalog().dishes
@@ -105,7 +106,7 @@ def moved(before, after, cart) -> dict:
     text, wanted = [f"Welcome to {after.city}! 🛵"], [(dishes[x.dish_id], x.quantity) for x in cart.lines]
     if wanted or cart.friends:
         text.append(f"Your {before.city} cart could not make the trip.")
-    if cart.friends:
+    if shared["code"] and not shared["expired"]:
         text.append(f"The group order has ended too. For {after.city}, share a new link.")
     for o in running:
         text.append(f"Your order from {o.restaurant_name} is still going to {o.delivery_address.removesuffix(' (default)')}."

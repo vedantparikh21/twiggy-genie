@@ -83,7 +83,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         ok, data = await turn.add(dish_id=cart["lines"][-1]["dish_id"], quantity=wish.quantity, mode="add" if more else "set")
         return NOTE + verdict(ok, data, f"Added {wish.quantity} more" if more else f"Changed it to {wish.quantity}")
     if not (exact or similar or words or cuisine or wish.clauses() or wish.min_spice or wish.max_spice):
-        if cart["lines"] and re.search(r"\b(?:yes|ok|okay|sure|haan|ji|order|place|confirm|mangwa\w*)\b", t) \
+        if cart["restaurant_id"] and re.search(r"\b(?:yes|ok|okay|sure|haan|ji|order|place|confirm|mangwa\w*)\b", t) \
                 and not re.search(r"\b(?:no|not|nahi|nahin|mat|wait)\b|n't\b", t):  # shows the receipt again; the next yes orders it
             return NOTE + verdict(*await turn.call("preview_order"), "Here is your order")
         if kept:
@@ -97,7 +97,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
                "max_eta_minutes": wish.max_eta_minutes, "min_spice": wish.min_spice, "max_spice": wish.max_spice}
     filters = {k: v for k, v in filters.items() if v is not None}
     found = {"results": []}
-    if cart["lines"] and words and not (exact or similar):  # one cart, one restaurant: look there first
+    if cart["restaurant_id"] and words and not (exact or similar):  # one cart, one restaurant: look there first
         ok, found = await turn.call("search_restaurants", **{**filters, "query": f"{words} {cart['restaurant_name'].lower()}"})
         found = found if ok else {"results": []}
     if not found["results"]:
@@ -114,7 +114,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
         return NOTE + f"I found nothing that fits. {notes}{nearest}"
     hit = found["results"][0]
     dish = hit["dishes"][0]
-    if cart["lines"] and cart["restaurant_id"] != hit["restaurant_id"]:
+    if cart["restaurant_id"] not in (None, hit["restaurant_id"]):
         return NOTE + (f"{dish['name']} is at {hit['name']}, but your cart is from {cart['restaurant_name']}, and one order comes from "
                        "one restaurant. Order this cart first, or tap New wish to start again.")
     ok, data = await turn.add(dish_id=dish["dish_id"], quantity=min(quantity, 20), mode="set" if sets_quantity(t) else "add")

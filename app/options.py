@@ -219,7 +219,7 @@ def _open_dishes(user, places=None, count: int = 1, any_diet: bool = False) -> l
     """Every dish that is open now, safe for this user and inside the limits they gave, best rated first."""
     rules, said = remember(user)
     if any_diet:  # but a diet they said that is not their own is the friend's, or theirs for today
-        rules = Rules(said["diet"] if said.get("diet") not in (None, user.diet) else "nonveg", rules.allergens, rules.untracked)
+        rules = Rules(said.get("everyone", "nonveg"), rules.allergens, rules.untracked)
     most, latest = said.get("max_total"), said.get("max_eta_minutes")
     out = []
     for r in places or catalog().restaurants.values():

@@ -248,7 +248,7 @@ def place_order(user, confirmation_id: str) -> schemas.OrderOut:
             prep_minutes=max(cat.dishes[line.dish_id].prep_minutes for line in view.lines + view.friends),
             eta_minutes=view.eta_minutes, placed_at=now())
         s.add(order)
-        close_group(s, user, order.id)
+        close_group(s, user, order.id if view.friends else None)  # an order without friends is not theirs to follow
         # The next order starts free of this one's limits, but an allergy is about the person: only the user clears it.
         cart.rules = {k: v for k, v in cart.rules.items() if k in HEALTH}
         cart.items, cart.restaurant_id, cart.approval_hash = {}, None, None

@@ -101,7 +101,7 @@ function showCart(cart) {
     const pressed = document.activeElement?.ariaLabel, steppers = () => [...$("cart").querySelectorAll(".stepper button")];
     steppers().forEach((b) => { b.disabled = true; });  // one change at a time, so no tap is lost
     try {
-      showCart(await api("/cart/items", "POST", { dish_id, quantity, mode: "set" })); staleReceipts();
+      showCart(await api("/cart/items", "POST", { dish_id, quantity, mode: "set" })); staleReceipts(); if (group) checkGroup();
       (steppers().find((b) => b.ariaLabel === pressed) || $("text")).focus();  // the keyboard stays where it was
     } catch (e) { note(e.message); steppers().forEach((b) => { b.disabled = false; }); }
   };
@@ -141,7 +141,7 @@ function groupBox() {
     el("ul", { className: "chips" }, ...joined.map(([who, name]) => el("li", { textContent: name }, el("button", { textContent: "×", ariaLabel: `Remove ${name} and their dishes`, onclick: async () => {
       const cart = await api("/group/friends/" + who.split(" ")[1], "DELETE");
       if (group) delete group.names[who];
-      showCart(cart); staleReceipts();
+      showCart(cart); staleReceipts(); checkGroup();  // a check that is on its way knows less than this
     } })))), end);
 }
 function closeGroup() { clearTimeout(groupTimer); groupTurn++; group = null; }
@@ -161,6 +161,8 @@ async function checkGroup() {
   }
   if (group || !fresh) groupTimer = setTimeout(checkGroup, 5000);  // no group order, no polling
 }
+
+document.addEventListener("visibilitychange", () => { if (group && !document.hidden) checkGroup(); });
 
 // ---------- chat
 const log = $("log");
@@ -255,6 +257,7 @@ async function send(text, shown = text) {
   busy = true; $("send").disabled = $("new-wish").disabled = true; $("text").value = ""; $("ideas").replaceChildren();
   staleReceipts();
   say("me", shown);
+  if (group) await api("/group").then(({ code, names }) => { if (code === group?.code) group.names = names; }).catch(() => {});  // the receipt needs the newest names
   const done = new Set(), steps = el("ol"), summary = el("summary"), trace = el("details", { className: "trace", hidden: true }, summary, steps);
   log.append(trace);
   const answer = say("genie", "");
@@ -269,7 +272,7 @@ async function send(text, shown = text) {
       paper ? paper.replaceWith(fresh) : log.append(fresh);
       paper = fresh;
     }
-    if (e.type === "order") { order = e.order; closeGroup(); }
+    if (e.type === "order") order = e.order;
     if (e.type === "reminders") { checkReminders(); if (/ping|remind|notify/i.test(text) && !/stop|cancel/i.test(text)) askToNotify(); }
     if (e.type === "offer_reminder") offer = e.dish;
     if (e.type === "options") choices = e;
@@ -307,6 +310,7 @@ async function send(text, shown = text) {
   speak(heard + (choices ? " " + choices.groups.flatMap((g) => g.dishes.map((d) => d.name.split(" (")[0])).slice(0, 4).join(", ") : ""));
   paper?.querySelectorAll("button").forEach((b) => { b.disabled = false; });
   busy = false; $("send").disabled = $("new-wish").disabled = false; $("text").focus();
+  if (group) checkGroup();
 }
 $("composer").onsubmit = (event) => { event.preventDefault(); send($("text").value); };
 

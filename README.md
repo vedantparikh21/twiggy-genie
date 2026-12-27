@@ -156,9 +156,10 @@ Put a dish in the cart, tap **Order with friends** and share the link. Friends n
 of that kitchen that suit them, and add their own. To try it alone, open the link in a second tab.
 
 - Each dish is checked for the person who eats it. Your own allergies hold for the whole order.
-- Only you see the receipt and can say yes. If a friend changes something after you got the receipt, your yes does not count and you get a new one.
+- Friends never see the receipt and cannot order. If a friend changes something after you got the receipt, your yes does not count and you get a new one.
 - Friends' dishes count toward your price limit and the ₹2,000 rule. Up to 8 friends; the link closes with the order or after 3 hours.
-- An assistant's token cannot open or end a group order, and never sees a friend's name.
+- An assistant's token cannot open a group order or throw friends' dishes away, and never sees a friend's name. Like any order, it can preview
+  and place it with a confirmation id.
 
 ## Behaviour worth knowing
 

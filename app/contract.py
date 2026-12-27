@@ -117,7 +117,8 @@ def for_friend(user) -> tuple[Rules, dict]:
     with Session.begin() as s:
         cart = load_cart(s, user, lock=True)
         # A diet they said that is not their own ("my friend is jain", "I am vegetarian today") still holds.
-        cart.rules = {k: v for k, v in cart.rules.items() if k != "diet" or v != user.diet} | {"for_friend": int(time.time())}
+        everyone = {"diet": cart.rules["everyone"]} if "everyone" in cart.rules else {}
+        cart.rules = {k: v for k, v in cart.rules.items() if k != "diet"} | everyone | {"for_friend": int(time.time())}
         void_confirmations(s, user)
         return rules_for(user, cart), dict(cart.rules)
 

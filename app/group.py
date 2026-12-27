@@ -194,7 +194,7 @@ def see(code: str, key: str | None) -> dict:
         order = s.get(Order, group.order_id) if group.order_id else None
         closed = not order and bool(group.closed_at or _expired(group))  # then the cart is private again, its kitchen too
         kitchen = None if closed else catalog().restaurants.get(order.restaurant_id if order else cart.restaurant_id)
-        out = {"state": "ordered" if order else "closed" if closed else "open" if kitchen else "waiting",
+        out = {"state": "ordered" if order else "closed" if group.closed_at else "expired" if closed else "open" if kitchen else "waiting",
                "restaurant_name": kitchen.name if kitchen else None, "cuisine": kitchen.cuisine if kitchen else None,
                "order_status": status_of(order) if order else None, "you": None, "menu": [], "left_out": 0}
         if friend is None:

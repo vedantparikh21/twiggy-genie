@@ -1,7 +1,7 @@
 // The page behind a "Order with friends" link. A friend needs no account: the link lets them in, their key opens only their own dishes.
 const code = location.pathname.split("/")[2];
 const saved = "friend:" + code;
-let key = null, last = "", timer = 0, saving = false, joining = false;
+let key = null, last = "", timer = 0, saving = false, joining = false, changes = 0, offline = false;
 try { key = localStorage.getItem(saved); } catch (e) { /* storage may be blocked: then the key lives as long as this page */ }
 function remember(value) {
   key = value;
@@ -28,6 +28,7 @@ $("join").onsubmit = async (event) => {
   joining = true;  // a double tap must not join twice
   try {
     remember((await call("", { name, diet: data.get("diet"), allergens: readAllergies(data) })).key);
+    $("problem").textContent = "";
     await refresh();
   } catch (e) { error.textContent = e.message; }
   joining = false;
@@ -35,12 +36,16 @@ $("join").onsubmit = async (event) => {
 
 async function choose(dish_id, quantity) {
   if (saving) return;  // one change at a time, so no tap is lost
-  saving = true;
+  saving = true; changes++;
   document.querySelectorAll(".stepper button").forEach((b) => { b.disabled = true; });
   const pressed = document.activeElement?.ariaLabel;
   $("problem").textContent = "";
   last = "";  // draw again in any case, so the buttons wake up
-  try { show(await call("/items", { dish_id, quantity })); } catch (e) { $("problem").textContent = e.message; await refresh(true); }
+  try { const g = await call("/items", { dish_id, quantity }); changes++; show(g); } catch (e) {
+    offline = !e.status;
+    $("problem").textContent = offline ? "No connection. Please try again." : e.message;
+    await refresh(true);
+  }
   saving = false;
   const buttons = [...document.querySelectorAll(".stepper button")];  // the keyboard stays at the same dish
   (buttons.find((b) => b.ariaLabel === pressed) || buttons.find((b) => b.dataset.dish === dish_id))?.focus();
@@ -59,6 +64,9 @@ function show(g) {
   if (waiting) {
     $("title").textContent = "Your friend is choosing a restaurant";
     $("lead").textContent = you ? "The menu appears here by itself." : "Tell us what you eat in the meantime.";
+  } else if (g.state === "expired") {
+    $("title").textContent = "This link has closed";
+    $("lead").textContent = "Your friend can open it again. This page then goes on by itself.";
   } else if (!open && !(g.state === "ordered" && you)) {
     $("title").textContent = "This group order is closed";
     $("lead").textContent = "Ask your friend to send you a new link.";
@@ -90,10 +98,12 @@ async function refresh(quiet = false) {
   clearTimeout(timer);
   let wait = 5000;
   try {
-    const sent = key, g = await call();
-    if (sent !== key) return refresh(quiet);  // they joined while this answer was on its way
+    const sent = key, before = changes, g = await call();
+    if (sent !== key || before !== changes) return refresh(quiet);  // they joined or tapped while this answer was on its way
+    if (offline && !quiet) { offline = false; $("problem").textContent = ""; }
     if (key && !g.you) { remember(null); if (!quiet) $("join").querySelector(".error").textContent = "You are not in this group order any more. You can join again."; }
     show(g);
+    if (g.state === "expired") wait = 20000;
     if (g.state === "closed" || ["DELIVERED", "CANCELLED"].includes(g.order_status)) wait = 0;
   } catch (e) {
     if (e.status === 404) { $("title").textContent = "This link does not work"; $("lead").textContent = e.message; return; }
