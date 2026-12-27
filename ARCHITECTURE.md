@@ -1,16 +1,36 @@
 # Architecture
 
+```mermaid
+flowchart TB
+    chat["<b>Genie web chat</b>"] --> wish["<b>wish.py</b><br/>pins the limits"]
+    wish --> agent["<b>agent.py</b><br/>model loop"]
+    ai["<b>Cursor, Inspector</b>"]
+    rest["<b>REST clients</b>"]
+    friend["<b>A friend's link</b>"]
+
+    agent --> mcp["<b>/mcp</b><br/>8 tools"]
+    ai ---> mcp
+    rest ---> api["<b>/api</b><br/>REST"]
+    friend ---> api
+
+    mcp --> core["<b>One set of rules</b><br/>search.py<br/>orders.py<br/>contract.py<br/>group.py"]
+    api --> core
+
+    core --> db[("<b>Postgres</b><br/>users, carts,<br/>orders")]
+    core --> guard["<b>guard.py</b><br/>diet and allergies"]
+    core --> menu[("<b>In memory</b><br/>restaurants,<br/>dishes")]
+
+    classDef who fill:#ffe9b8,stroke:#c98a00,color:#1d2b22
+    classDef door fill:#e3efe6,stroke:#1f6b43,color:#1d2b22
+    classDef rule fill:#1f6b43,stroke:#123f28,color:#ffffff
+    classDef store fill:#f4f4f4,stroke:#777777,color:#1d2b22
+    class chat,ai,rest,friend who
+    class wish,agent,mcp,api door
+    class core,guard rule
+    class db,menu store
 ```
-Genie web chat ─ wish.py (pins limits) ─ agent.py (model loop) ─┐  a real MCP client
-Cursor, MCP Inspector, tests ───────────────────────────────────┤
-                                                                ▼
-REST /api (api.py) ─────┐                         /mcp (mcp_server.py, 8 tools)
-A friend's link ─ group.py ─┐                                   ▼
-                        ▼   ▼
-                search.py + orders.py + contract.py ──► guard.py (pure rules)
-                        ▼
-         Postgres (users, carts, orders)  +  in-memory catalogue
-```
+
+Yellow: who orders. Light green: the ways in. Dark green: the rules. Grey: the data. Genie is a real MCP client, so it uses the same 8 tools as Cursor.
 
 One FastAPI service. `mcp_server.py`, `api.py` and `agent.py` only translate; every rule lives below them,
 so no client can reach a path that skips one.
