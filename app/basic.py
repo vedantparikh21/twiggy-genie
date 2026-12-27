@@ -75,6 +75,8 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
             and not re.search(r"\b(?:add|more|another|extra|get|give|want|aur|chahiye)\b", t):  # "dosa cancel mat karo"
         return NOTE + "All right, I have not cancelled or removed anything."
     if wish.quantity and not (exact or words or cuisine):
+        if cart["friends"] and not cart["lines"]:
+            return NOTE + "Only your friends can change their dishes. What would you like for yourself?"
         if not cart["lines"]:
             return NOTE + "Your cart is empty. What would you like, and how many?"
         more = re.search(r"\b(?:more|another|extra|aur)\b", t)
@@ -120,7 +122,7 @@ async def reply(turn, user, text: str, wish: Wish) -> str:
 
 
 async def _cancel(turn, cart) -> str:
-    if cart["lines"]:
+    if cart["restaurant_id"]:
         return "Nothing in your cart is ordered yet. Use the - button to remove a dish, or New wish to empty the cart."
     ok, order = await turn.call("track_order")
     if not ok:

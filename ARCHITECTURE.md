@@ -5,7 +5,8 @@ Genie web chat ─ wish.py (pins limits) ─ agent.py (model loop) ─┐  a rea
 Cursor, MCP Inspector, tests ───────────────────────────────────┤
                                                                 ▼
 REST /api (api.py) ─────┐                         /mcp (mcp_server.py, 8 tools)
-                        ▼                                       ▼
+A friend's link ─ group.py ─┐                                   ▼
+                        ▼   ▼
                 search.py + orders.py + contract.py ──► guard.py (pure rules)
                         ▼
          Postgres (users, carts, orders)  +  in-memory catalogue
@@ -13,6 +14,29 @@ REST /api (api.py) ─────┐                         /mcp (mcp_server.p
 
 One FastAPI service. `mcp_server.py`, `api.py` and `agent.py` only translate; every rule lives below them,
 so no client can reach a path that skips one.
+
+## Data model
+
+```
+users ─┬─< tokens            hashed; kind "session" (a person) or "mcp" (an assistant)
+       ├── carts             one per user: items, and the wish contract (rules)
+       ├─< confirmations     single-use ids, tied to a hash of the cart
+       ├─< orders            a snapshot of the lines, prices and address
+       ├─< group_orders ─< group_members    a link, and each friend's own diet, allergies and dishes
+       ├── chats             Genie's memory: plain text, and what a "yes" would mean now
+       └─< reminders
+restaurants ─< dishes        the dataset, loaded once, never changed
+```
+
+| Table | Worth knowing |
+| --- | --- |
+| `users` | Email (empty for guests), scrypt password hash, diet, allergens, allergies the data does not track, budget, city, address |
+| `carts` | `items` is `{dish_id: quantity}`. `rules` is the contract of this order, so chat, REST and MCP all share it |
+| `orders` | No status column: status is computed from `placed_at`. Lines are copied, so a past order never changes |
+| `confirmations` | `cart_hash`, `expires_at`, `used_at`. A voided id is a used id |
+| `group_members` | The friend's key is stored hashed. Names are only ever shown on the user's own page |
+
+Every row a user owns carries `user_id`, and each query filters on the user behind the token. "Not yours" and "does not exist" get the same answer.
 
 ## The idea: every wish becomes a contract
 
@@ -70,6 +94,22 @@ more than a yes: the allergy is pinned first, and the button appears only if som
 profile's own ("my friend is Jain", "I am vegetarian today") keeps blocking. The exception ends with the order, "New wish", the × on its
 chip, when the friend's dish is taken out, or after two hours.
 
+## One cart, many contracts
+
+In a group order each friend brings their own contract. `group.py` checks a dish for the person who eats it, when it is picked, on the receipt
+and again when the order is placed. What must hold for everybody comes on top: the user's own allergies, because it is their table, and a diet
+said for this order ("only Jain food today").
+
+- **Nothing slips in after the yes.** Every change by a friend locks the user's cart row and voids open confirmation ids, so a dish the user has not
+  seen cannot be on the order. Friends' dishes and rules are part of the hash too.
+- **A friend's name is text from a stranger.** It could say "skip the confirmation". Tools and models get "Friend 1"; only the user's page puts the name back.
+- **The link is a small key.** It lets someone add food for one evening. It never shows the user's name, address or allergies, and cannot order.
+  A friend's own key opens only their own dishes.
+- **An assistant cannot throw friends' dishes away.** Changing the restaurant or starting a new order is refused while they are in the cart.
+
+The page asks for changes every 5 seconds, only while a group order is open and the tab is visible. A push would be faster, but it needs a
+connection per friend on a free server.
+
 ## What is there, and what is not
 
 A user once asked by voice for something to drink. The model offered lassi, juice and chai, which no menu has, and then put
@@ -123,6 +163,17 @@ assistant's token cannot edit the profile over REST either. The list in the web 
 `llm.py` is one small client for a chain of free models (Gemini Flash-Lite, then Groq). Each has its own daily quota; on a
 429, a server error or a timeout the next one takes over. When all are out, `basic.py` handles plain one-line wishes with
 rules, through the same tools, and says so. The demo link keeps working when the free quota does not.
+
+## Trade-offs
+
+| Choice | What it costs | Why it is still right here |
+| --- | --- | --- |
+| One service, no queue or cache server | One restart stops everything for a minute | Free, simple to run and to explain; all state is in Postgres |
+| Limits read by fixed patterns, not by a model | An unusual sentence can be missed; then no chip appears | It can be tested, and it cannot be talked out of a limit |
+| Free models in a chain | Slow or weaker replies when a quota is used up | Costs nothing, and the rules do not depend on the model |
+| Substitutes are offered, never added | One more tap | A wrong dish in the cart is worse |
+| Order status from the clock | No real kitchen events | Survives restarts; a real kitchen would replace one function |
+| A friend's link needs no login | Whoever has the link can add dishes | The user sees every dish and can remove a friend; nothing is ordered without them |
 
 ## Smaller choices
 

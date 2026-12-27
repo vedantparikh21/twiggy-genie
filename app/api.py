@@ -148,6 +148,8 @@ def get_profile(user: User = Depends(current_user)):
 
 @router.put("/profile")
 def put_profile(body: accounts.Profile, user: User = Depends(logged_in_user)):
+    if user.email in config.DEMO_LOGINS:
+        raise HTTPException(403, "This test login is shared, so its profile stays as the README says. Try as guest or sign up to choose your own.")
     cart = orders.view_cart(user)
     saved = accounts.update_profile(user.id, body)
     if saved.city != user.city:  # nothing in the old cart can be delivered here

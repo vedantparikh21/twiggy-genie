@@ -62,7 +62,7 @@ def add_to_cart(user, dish_id: str, quantity: int = 1, mode: str = "add",
         if start_new_order:  # inside this transaction, so a refusal below leaves the old cart as it was
             keep_friends(s, user)
             # A diet stays too: it may have been said a moment ago, for this new order.
-            cart.items, cart.rules = {}, {k: v for k, v in cart.rules.items() if k in ("diet", *HEALTH)}
+            cart.items, cart.rules = {}, {k: v for k, v in cart.rules.items() if k in ("diet", "everyone", *HEALTH)}
         items = dict(cart.items)
 
         if quantity == 0:  # removing is always allowed

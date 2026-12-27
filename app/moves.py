@@ -103,8 +103,10 @@ def moved(before, after, cart) -> dict:
     running = [o for o in orders.list_orders(after) if o.status not in ("DELIVERED", "CANCELLED")
                and catalog().restaurants[dishes[o.lines[0].dish_id].restaurant_id].city != after.city]
     text, wanted = [f"Welcome to {after.city}! 🛵"], [(dishes[x.dish_id], x.quantity) for x in cart.lines]
-    if wanted:
+    if wanted or cart.friends:
         text.append(f"Your {before.city} cart could not make the trip.")
+    if cart.friends:
+        text.append(f"The group order has ended too. For {after.city}, share a new link.")
     for o in running:
         text.append(f"Your order from {o.restaurant_name} is still going to {o.delivery_address.removesuffix(' (default)')}."
                     + (" Cancel it below if you no longer need it." if o.status != "OUT_FOR_DELIVERY" else ""))

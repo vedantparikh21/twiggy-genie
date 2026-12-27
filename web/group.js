@@ -1,7 +1,7 @@
 // The page behind a "Order with friends" link. A friend needs no account: the link lets them in, their key opens only their own dishes.
 const code = location.pathname.split("/")[2];
 const saved = "friend:" + code;
-let key = null, last = "", timer = 0, saving = false;
+let key = null, last = "", timer = 0, saving = false, joining = false;
 try { key = localStorage.getItem(saved); } catch (e) { /* storage may be blocked: then the key lives as long as this page */ }
 function remember(value) {
   key = value;
@@ -22,11 +22,15 @@ $("join-fields").append(dietField("veg"), ...allergyFields());
 $("join").onsubmit = async (event) => {
   event.preventDefault();
   const form = event.target, data = new FormData(form), error = form.querySelector(".error");
-  error.textContent = "";
+  const name = data.get("name").trim();
+  error.textContent = name ? "" : "Please type your name.";
+  if (!name || joining) return;
+  joining = true;  // a double tap must not join twice
   try {
-    remember((await call("", { name: data.get("name"), diet: data.get("diet"), allergens: readAllergies(data) })).key);
+    remember((await call("", { name, diet: data.get("diet"), allergens: readAllergies(data) })).key);
     await refresh();
   } catch (e) { error.textContent = e.message; }
+  joining = false;
 };
 
 async function choose(dish_id, quantity) {
@@ -34,24 +38,28 @@ async function choose(dish_id, quantity) {
   saving = true;
   document.querySelectorAll(".stepper button").forEach((b) => { b.disabled = true; });
   const pressed = document.activeElement?.ariaLabel;
-  let problem = "";
-  try { last = ""; show(await call("/items", { dish_id, quantity })); } catch (e) { problem = e.message; await refresh(true); }
+  $("problem").textContent = "";
+  last = "";  // draw again in any case, so the buttons wake up
+  try { show(await call("/items", { dish_id, quantity })); } catch (e) { $("problem").textContent = e.message; await refresh(true); }
   saving = false;
-  if (problem) $("lead").textContent = problem;
-  [...document.querySelectorAll(".stepper button")].find((b) => b.ariaLabel === pressed)?.focus();
+  const buttons = [...document.querySelectorAll(".stepper button")];  // the keyboard stays at the same dish
+  (buttons.find((b) => b.ariaLabel === pressed) || buttons.find((b) => b.dataset.dish === dish_id))?.focus();
 }
 const stepper = (d, amount = 0) => el("div", { className: "stepper" },
   amount ? el("button", { type: "button", textContent: "−", ariaLabel: `One less ${d.name}`, onclick: () => choose(d.dish_id, amount - 1) }) : null,
   amount ? String(amount) : null,
-  el("button", { type: "button", textContent: amount ? "+" : "Add", className: amount ? "" : "wide", ariaLabel: `One more ${d.name}`, onclick: () => choose(d.dish_id, amount + 1) }));
+  el("button", { type: "button", textContent: amount ? "+" : "Add", className: amount ? "" : "wide", ariaLabel: `One more ${d.name}`, disabled: amount >= 20, onclick: () => choose(d.dish_id, amount + 1) }));
 
 function show(g) {
   if (JSON.stringify(g) === last) return;  // nothing new: leave the page, and the reader's place in it, alone
   last = JSON.stringify(g);
-  const open = g.state === "open", you = g.you;
-  $("join").hidden = !open || Boolean(you);
+  const open = g.state === "open", waiting = g.state === "waiting", you = g.you;
+  $("join").hidden = !(open || waiting) || Boolean(you);
   $("mine").hidden = !you || !you.lines.length;
-  if (!open && !(g.state === "ordered" && you)) {
+  if (waiting) {
+    $("title").textContent = "Your friend is choosing a restaurant";
+    $("lead").textContent = you ? "The menu appears here by itself." : "Tell us what you eat in the meantime.";
+  } else if (!open && !(g.state === "ordered" && you)) {
     $("title").textContent = "This group order is closed";
     $("lead").textContent = "Ask your friend to send you a new link.";
   } else if (g.state === "ordered") {
@@ -70,6 +78,7 @@ function show(g) {
     el("strong", { textContent: d.name }), el("span", { textContent: rupees(d.price) }),
     el("small", { textContent: d.allergens.length ? `spice ${d.spice_level} of 5, has ${d.allergens.map((a) => ALLERGENS[a].toLowerCase()).join(", ")}` : `spice ${d.spice_level} of 5` }),
     stepper(d, amount[d.dish_id]))));
+  document.querySelectorAll("#menu .dish").forEach((card, i) => { [...card.querySelectorAll("button")].pop().dataset.dish = g.menu[i].dish_id; });
   if (you) $("picks").replaceChildren(el("strong", { textContent: `Your dishes: ${rupees(you.total)}` }), el("ul", { className: "chips" }, ...you.lines.map((x) => {
     const li = el("li", { textContent: `${x.quantity} × ${x.name}` });
     if (open) li.append(el("button", { type: "button", textContent: "×", ariaLabel: `Remove ${x.name}`, onclick: () => choose(x.dish_id, 0) }));
@@ -81,7 +90,8 @@ async function refresh(quiet = false) {
   clearTimeout(timer);
   let wait = 5000;
   try {
-    const g = await call();
+    const sent = key, g = await call();
+    if (sent !== key) return refresh(quiet);  // they joined while this answer was on its way
     if (key && !g.you) { remember(null); if (!quiet) $("join").querySelector(".error").textContent = "You are not in this group order any more. You can join again."; }
     show(g);
     if (g.state === "closed" || ["DELIVERED", "CANCELLED"].includes(g.order_status)) wait = 0;

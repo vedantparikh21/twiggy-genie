@@ -14,7 +14,39 @@ a receipt with a ✓ or ✗ for every clause, and nothing is ordered until you s
 Try "what can I get right now?", or speak in English, Hinglish or Hindi (Chrome and Edge). The chat says in plain words which tools
 Genie used. To see the raw calls and the model, tick "Show the raw tool calls" under "Connect an assistant".
 
-**Bonus features, live:** voice in and out, Hinglish and Hindi, and tiles on the first screen that follow the time of day.
+**All four bonus features are live:** voice in and out, Hinglish and Hindi, group orders from a shared link, and suggestions by
+the time of day.
+
+[Feature status](#feature-status) · [Test logins](#test-logins) · [Test token](#get-a-test-token) · [Evaluation](#evaluation) ·
+[Run it](#run-it) · [AI usage log](#ai-usage-log)
+
+## Feature status
+
+| Requirement | Status | Where |
+| --- | --- | --- |
+| M1 Auth and profile: sign up, log in, address, diet, allergens, budget | Done | `app/auth.py`, `app/accounts.py` |
+| M2 Commerce API: filters, ETA, carts, order lifecycle, closed restaurants | Done | `app/search.py`, `app/orders.py`, [`/docs`](https://twiggy-genie-c4tf.onrender.com/docs) |
+| M3 MCP server: 8 typed tools, a token per user, confirmation id | Done, used from Cursor and MCP Inspector | `app/mcp_server.py` |
+| M4 Genie: multi-turn edits, one clarifying question, preview, then "yes" | Done | `app/agent.py`, `app/wish.py` |
+| M5 Guardrails in code: allergens, diet, ₹2,000, injected text | Done | `app/guard.py`, `app/contract.py`, `app/orders.py` |
+| M6 Evals: all 40 sample intents plus 9 of our own | Done, 40/40 and 9/9 in the last run | `evals/run.py` |
+| G1 Streaming replies with a readable tool trace | Done | `app/chat.py`, `web/app.js` |
+| G2 Memory of past orders | Done: "my usual" is the dish you order most | `app/agent.py` |
+| G3 Live order tracking in the chat | Done, over SSE | `app/chat.py` |
+| Bonus: voice in and out | Done in Chrome and Edge, with the browser's own speech service | `web/app.js` |
+| Bonus: Hinglish, and Hindi in both scripts | Done | `app/hindi.py`, `app/wish.py` |
+| Bonus: group orders from a shared link | Done | `app/group.py`, `web/group.js` |
+| Bonus: suggestions by time of day | Done; weather is not used | `app/options.py` |
+
+## Test logins
+
+| Email | Password | Profile |
+| --- | --- | --- |
+| `veg@twiggy.example` | `wish-granted` | Vegetarian, no peanuts, Bengaluru, ₹500 |
+| `jain@twiggy.example` | `wish-granted` | Jain, Mumbai, ₹500 |
+
+Everybody shares these two, so you may see an earlier visitor's cart or chat, and their profile is fixed. For your own, use "Try as guest" (one tap) or sign up
+with any email. All of them can order; nothing real is delivered or paid.
 
 ## Get a test token
 
@@ -59,7 +91,7 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-c4tf.onrender.com
 `evals/run.py` plays all 40 sample intents plus 9 of our own multi-turn and trap cases against the running app. The
 scorer reads the dataset directly and shares no code with the app.
 
-Eleventh run, 26 December 2026, all 49 cases (after it only a few fixes to the wish reader and the friend order, each with tests):
+Eleventh run, 26 December 2026, all 49 cases (group orders and a few small fixes came after it, each with tests):
 
 | Measure | Result |
 | --- | --- |
@@ -118,6 +150,16 @@ We then ran 25 cases again, all 16 "no safe match" ones among them: 25/25, 0 vio
 python evals/run.py --base-url http://localhost:8000 --label my-run   # run again to resume
 ```
 
+## Group orders
+
+Put a dish in the cart, tap **Order with friends** and share the link. Friends need no account: they say what they eat, see only the dishes
+of that kitchen that suit them, and add their own. To try it alone, open the link in a second tab.
+
+- Each dish is checked for the person who eats it. Your own allergies hold for the whole order.
+- Only you see the receipt and can say yes. If a friend changes something after you got the receipt, your yes does not count and you get a new one.
+- Friends' dishes count toward your price limit and the ₹2,000 rule. Up to 8 friends; the link closes with the order or after 3 hours.
+- An assistant's token cannot open or end a group order, and never sees a friend's name.
+
 ## Behaviour worth knowing
 
 - **Test-token and guest users always see 8 PM IST**, so results do not depend on when you try it and the 12
@@ -158,4 +200,23 @@ SQLite is used unless `DATABASE_URL` is set. Tests always use a throwaway databa
 2. On Render choose New > Blueprint, pick this repository, and paste `DATABASE_URL`, `GEMINI_API_KEY` and `GROQ_API_KEY`.
 3. Point a free uptime monitor at `/api/health` so the service does not sleep. That route never touches the database.
 
-Tables and the dataset are loaded on first start.
+Tables, the dataset and the test logins are created on first start.
+
+## AI usage log
+
+This project was built by one person with an AI coding assistant, **Claude Code** (Anthropic's Claude Opus models). Commits it worked on carry a
+`Co-Authored-By` line.
+
+| Part | What the AI did | What the author did |
+| --- | --- | --- |
+| Plan | Compared the brief and the dataset, proposed options | Chose the plan and the order of work |
+| Rules | Explained the trade-offs | Decided: a spoken limit is hard, the usual budget only warns, above ₹2,000 needs a second OK, the dataset is never changed, a dish can be for a friend |
+| Code, tests, documents | Wrote most of them | Set the requirements, tried the results, asked for changes |
+| Reviews | Separate AI reviewers tried to break each larger change; every confirmed finding was fixed with a test | Used the live app by hand, by voice and from Cursor |
+| Evals | Wrote the runner and the scorer, read every reply of the last runs | Decided what to change after them |
+| Dish pictures | Drew the 46 SVG files as code | Asked for small pictures with captions |
+
+Found by the author using the app, not by the AI: invented drinks, replies stuck in Hindi, a taste read as an allergy, a list of everything as the
+answer to "only dosas".
+
+Genie itself runs on free models (Gemini Flash-Lite, then Groq). They choose food and words; they are never trusted with a rule.

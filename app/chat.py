@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import accounts, agent, contract, options, orders, reminders
+from . import accounts, agent, auth, contract, options, orders, reminders
 from .api import current_token, current_user, limit, logged_in_user
 from .catalog import catalog
 from .db import User
@@ -58,9 +58,10 @@ def stop_reminder(reminder_id: int, user: User = Depends(current_user)):
 
 
 @router.post("/chat/reset")
-def reset(user: User = Depends(current_user)):
-    """A new wish: empties the chat, the cart and this order's contract. Past orders stay."""
-    orders.clear_cart(user)
+def reset(token: str = Depends(current_token), user: User = Depends(current_user)):
+    """A new wish: empties the chat, the cart and this order's contract. Past orders stay. With an assistant's token, what only
+    the user may clear stays too: allergies said in chat, and a group order."""
+    orders.clear_cart(user, keep_allergies=auth.user_for_token(token, kind="session") is None)
     agent.save_chat(user, {"messages": [], "shown": [], "pending": None})
     return orders.view_cart(user)
 

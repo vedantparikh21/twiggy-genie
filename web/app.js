@@ -95,7 +95,8 @@ function showContract(rules) {
 }
 function showCart(cart) {
   showContract(cart.applied_rules);
-  if (!cart.restaurant_name) { closeGroup(); return $("cart").replaceChildren(el("p", { className: "hint", textContent: "Nothing here yet. Tell Genie what you want." })); }
+  friendsSeen = JSON.stringify(cart.friends);
+  if (!cart.restaurant_name) return $("cart").replaceChildren(el("p", { className: "hint", textContent: "Nothing here yet. Tell Genie what you want." }), ...(group ? [groupBox()] : []));
   const set = async (dish_id, quantity) => {
     const pressed = document.activeElement?.ariaLabel, steppers = () => [...$("cart").querySelectorAll(".stepper button")];
     steppers().forEach((b) => { b.disabled = true; });  // one change at a time, so no tap is lost
@@ -116,15 +117,19 @@ function showCart(cart) {
 }
 
 // ---------- group order: friends add their own dishes from a link. The server calls them "Friend 1"; their names stay on this page
-let group = null, groupTimer = 0;  // group: { code, names }
+let group = null, groupTimer = 0, groupTurn = 0;  // group: { code, expired, names }
+let friendsSeen = "[]";  // the friends' dishes this page shows now
 const byName = (text) => text.replace(/\bFriend \d+\b/g, (x) => group?.names[x] || x);
 const friendsDishes = (lines) => [...new Set(lines.map((x) => x.friend))].map((who) => el("div", { className: "friend" },
-  el("div", { className: "sum" }, el("strong", { textContent: byName(who) }), el("button", { className: "link", textContent: "Remove", ariaLabel: `Remove ${byName(who)} and their dishes`,
-    onclick: async () => { showCart(await api("/group/friends/" + who.split(" ")[1], "DELETE")); staleReceipts(); } })),
+  el("strong", { textContent: byName(who) }),
   ...lines.filter((x) => x.friend === who).map((x) => el("div", { className: "sum" }, el("span", { textContent: `${x.quantity} × ${x.name}` }), el("span", { textContent: rupees(x.line_total) })))));
 function groupBox() {
-  if (!group) return el("button", { className: "quiet", textContent: "Order with friends", onclick: async () => { await api("/group", "POST"); await checkGroup(); } });
-  const link = `${location.origin}/g/${group.code}`, joined = Object.values(group.names);
+  const openLink = async (e) => { e.target.disabled = true; try { await api("/group", "POST"); await checkGroup(); } finally { e.target.disabled = false; } };
+  const end = el("button", { className: "link", textContent: "End the group order", onclick: async () => { const cart = await api("/group", "DELETE"); closeGroup(); showCart(cart); staleReceipts(); } });
+  if (!group) return el("button", { className: "quiet", textContent: "Order with friends", onclick: openLink });
+  if (group.expired) return el("div", { className: "group-box" }, el("strong", { textContent: "The link for your friends has closed" }),
+    el("button", { textContent: "Open it again", onclick: openLink }), end);
+  const link = `${location.origin}/g/${group.code}`, joined = Object.entries(group.names);
   const copy = el("button", { textContent: "Copy link", onclick: async () => {
     try { await navigator.clipboard.writeText(link); copy.textContent = "Copied"; } catch (e) { address.select(); }
   } });
@@ -132,29 +137,29 @@ function groupBox() {
   return el("div", { className: "group-box" }, el("strong", { textContent: "Friends can add dishes with this link" }), address,
     el("div", { className: "row" }, copy, el("a", { className: "button", target: "_blank", rel: "noopener", textContent: "WhatsApp",
       href: "https://wa.me/?text=" + encodeURIComponent(`Add your food to our order: ${link}`) })),
-    el("p", { className: "hint", textContent: joined.length ? `Joined: ${joined.join(", ")}. You review and order for everybody.` : "Nobody has joined yet. This list updates by itself." }),
-    el("button", { className: "link", textContent: "End the group order", onclick: async () => { group = null; showCart(await api("/group", "DELETE")); staleReceipts(); } }));
+    el("p", { className: "hint", textContent: joined.length ? "You review and order for everybody. Joined:" : "Nobody has joined yet. This list updates by itself." }),
+    el("ul", { className: "chips" }, ...joined.map(([who, name]) => el("li", { textContent: name }, el("button", { textContent: "×", ariaLabel: `Remove ${name} and their dishes`, onclick: async () => {
+      const cart = await api("/group/friends/" + who.split(" ")[1], "DELETE");
+      if (group) delete group.names[who];
+      showCart(cart); staleReceipts();
+    } })))), end);
 }
-function closeGroup() { clearTimeout(groupTimer); group = null; }
-let friendsSeen = "";
+function closeGroup() { clearTimeout(groupTimer); groupTurn++; group = null; }
 async function checkGroup() {
   clearTimeout(groupTimer);
+  const turn = ++groupTurn;
   if ($("app").hidden) return;
-  if (!busy && !document.hidden) {
-    const fresh = await api("/group").catch(() => null);
-    if (fresh && !busy) {
-      const { cart, ...now } = fresh, dishes = JSON.stringify(cart.friends), before = group;
-      group = now.code ? now : null;
-      if (before?.code === group?.code && dishes !== friendsSeen) {
-        staleReceipts();
-        if (!log.lastElementChild?.dataset.friends) note("Your friends changed the group order. Tap “Review order” when everybody is done.").dataset.friends = "yes";
-      }
-      if (dishes !== friendsSeen || JSON.stringify(before) !== JSON.stringify(group)) showCart(cart);
-      friendsSeen = dishes;
-      if (!group) return;
-    }
+  let fresh = !busy && !document.hidden ? await api("/group").catch(() => null) : null;
+  if (turn !== groupTurn) return;  // a newer check, or the group order ended meanwhile
+  if (busy) fresh = null;          // Genie is answering, and that answer is newer
+  if (fresh) {
+    const { cart, ...now } = fresh, changed = JSON.stringify(cart.friends) !== friendsSeen, before = JSON.stringify(group);
+    group = now.code ? now : null;
+    if (changed) staleReceipts();
+    if (changed && group && !log.lastElementChild?.dataset.friends) note("Your friends changed the group order. Tap “Review order” when everybody is done.").dataset.friends = "yes";
+    if (changed || before !== JSON.stringify(group)) showCart(cart);
   }
-  if (group) groupTimer = setTimeout(checkGroup, 5000);  // no group order, no polling
+  if (group || !fresh) groupTimer = setTimeout(checkGroup, 5000);  // no group order, no polling
 }
 
 // ---------- chat
@@ -264,7 +269,7 @@ async function send(text, shown = text) {
       paper ? paper.replaceWith(fresh) : log.append(fresh);
       paper = fresh;
     }
-    if (e.type === "order") order = e.order;
+    if (e.type === "order") { order = e.order; closeGroup(); }
     if (e.type === "reminders") { checkReminders(); if (/ping|remind|notify/i.test(text) && !/stop|cancel/i.test(text)) askToNotify(); }
     if (e.type === "offer_reminder") offer = e.dish;
     if (e.type === "options") choices = e;
@@ -380,7 +385,8 @@ $("new-wish").onclick = async () => {
   if (busy) return;
   busy = $("new-wish").disabled = true;
   try {
-    showCart(await api("/chat/reset", "POST")); shelf = (await api("/chat")).shelf;
+    const cart = await api("/chat/reset", "POST");
+    closeGroup(); showCart(cart); shelf = (await api("/chat")).shelf;
     closeStreams(); log.replaceChildren(); greet(); await showActiveOrder();
   } finally { busy = $("new-wish").disabled = false; }
 };
@@ -392,6 +398,7 @@ $("profile-form").onsubmit = async (event) => {
   error.textContent = "";
   try {
     const { moved } = await api("/profile", "PUT", readProfile(event.target));
+    if (moved) closeGroup();
     $("profile-dialog").close(); staleReceipts(); showCart(await api("/cart")); checkReminders();
     shelf = (await api("/chat")).shelf;
     if (moved) welcomeTo(moved);
@@ -439,7 +446,6 @@ async function open() {
   log.replaceChildren(); showCart(past.cart); shelf = past.shelf;
   past.messages.forEach((m) => say(m.role === "user" ? "me" : "genie", ["confirm this receipt", "bring my cart here"].includes(m.content) ? "Yes" : m.content.replace(/ (Tap one, or t|Tap kijiye, ya |टैप कीजिए, या )/, (x) => x.startsWith(" Tap one") ? " T" : " ")));
   if (!past.messages.length) greet();
-  friendsSeen = JSON.stringify(past.cart.friends);
   await showActiveOrder(); await checkReminders(); await checkGroup();
   if (past.messages.length) scroll();
 }

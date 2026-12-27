@@ -71,6 +71,8 @@ def pin(cart: Cart, *, diet=None, allergens=(), max_total=None, max_eta_minutes=
         # In an order for a friend, "I am vegetarian" is about the user, and a model may echo the profile's diet or a looser one: neither
         # blocks the friend's dish. "Only veg please" and "she is vegetarian" do.
         said["diet"] = stricter_diet(normalise_diet(diet), said.get("diet"))
+        if own_diet and normalise_diet(diet) != own_diet:  # "I'm vegetarian" is about them. "Only Jain food today" is about the order
+            said["everyone"] = stricter_diet(normalise_diet(diet), said.get("everyone"))
     tracked, untracked = read_allergens(allergens)
     if tracked:
         said["allergens"] = sorted(tracked | set(said.get("allergens", [])))
@@ -141,7 +143,8 @@ def clear_cart(user, keep_allergies: bool = False) -> None:
             keep_friends(s, user)
         kept = {k: v for k, v in cart.rules.items() if k in HEALTH} if keep_allergies else {}
         cart.items, cart.rules, cart.restaurant_id, cart.approval_hash = {}, kept, None, None
-        close_group(s, user)
+        if not keep_allergies:  # an assistant cannot end a group order, also not while friends are still choosing
+            close_group(s, user)
         void_confirmations(s, user)
 
 

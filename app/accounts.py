@@ -100,7 +100,7 @@ def create_user(profile: Profile, email=None, password_hash=None, is_eval=False)
 
 
 def make_demo_logins() -> None:
-    """The test logins of the README, made once. A profile that somebody changed later is left as it is."""
+    """The test logins of the README, made once. Nobody can change their profiles: see api.put_profile."""
     for email, profile in config.DEMO_LOGINS.items():
         with Session() as s:
             if s.scalar(select(User.id).where(User.email == email)):

@@ -43,7 +43,11 @@ def open_group(s, user) -> Group | None:
 def friends_in(s, user) -> list[GroupMember]:
     """Everyone who joined the group order that is open now, in the order they came."""
     return list(s.scalars(select(GroupMember).join(Group, Group.code == GroupMember.code).where(
-        Group.user_id == user.id, Group.closed_at.is_(None)).order_by(GroupMember.number)))
+        Group.user_id == user.id, Group.closed_at.is_(None), GroupMember.removed.is_(False)).order_by(GroupMember.number)))
+
+
+def _expired(group: Group) -> bool:
+    return group.opened_at < now() - timedelta(hours=config.GROUP_HOURS)
 
 
 def label(friend: GroupMember) -> str:
@@ -52,9 +56,8 @@ def label(friend: GroupMember) -> str:
 
 def rules_of(friend: GroupMember, user, cart) -> Rules:
     """The friend's own rules, plus what must hold for everybody."""
-    mine, said = rules_for(user, cart), cart.rules.get("diet")
-    # "I'm vegetarian" is about the user. A diet that is not their own ("only Jain food today") is about the order.
-    return Rules(diet=stricter_diet(friend.diet, said if said != user.diet else None),
+    mine = rules_for(user, cart)
+    return Rules(diet=stricter_diet(friend.diet, cart.rules.get("everyone")),  # "only Jain food today", see contract.pin
                  allergens=mine.allergens | set(friend.allergens), untracked=mine.untracked | set(friend.untracked))
 
 
@@ -97,7 +100,7 @@ def status(user) -> dict:
     """For the user's own page only: here the friends have names."""
     with Session() as s:
         group = open_group(s, user)
-        return {"code": group.code if group else None, "names": {label(f): f.name for f in friends_in(s, user)}}
+        return {"code": group.code if group else None, "expired": bool(group) and _expired(group), "names": {label(f): f.name for f in friends_in(s, user)}}
 
 
 def stop(user) -> None:
@@ -108,7 +111,8 @@ def stop(user) -> None:
 
 
 def remove(user, number: int) -> None:
-    """The user takes a friend out, dishes and all. Their link stops working for them."""
+    """The user takes a friend out, dishes and all. The key they had stops working. Whoever still has the link can join
+    again as somebody new; to keep a stranger out, the user ends the group order."""
     with Session.begin() as s:
         load_cart(s, user, lock=True).approval_hash = None
         void_confirmations(s, user)
@@ -132,7 +136,7 @@ def _me(s, group: Group, key: str | None) -> GroupMember | None:
 
 
 def _must_be_open(group: Group) -> None:
-    if group.closed_at or group.opened_at < now() - timedelta(hours=config.GROUP_HOURS):
+    if group.closed_at or _expired(group):
         raise Refusal("GROUP_CLOSED", "This group order is closed, so nothing can be changed any more.")
 
 
@@ -144,8 +148,8 @@ def join(code: str, body: Friend) -> dict:
         load_cart(s, user, lock=True)  # joins, picks and the order itself take turns
         s.refresh(group)
         _must_be_open(group)
-        joined = s.scalar(select(func.count()).select_from(GroupMember).where(GroupMember.code == code))
-        if joined >= config.GROUP_SIZE:
+        joined = s.scalar(select(func.count()).select_from(GroupMember).where(GroupMember.code == code))  # removed friends too: a number is never used twice
+        if len(friends_in(s, user)) >= config.GROUP_SIZE or joined >= 5 * config.GROUP_SIZE:
             raise Refusal("GROUP_FULL", f"This group order is full: {config.GROUP_SIZE} friends have joined.")
         key = secrets.token_urlsafe(24)
         s.add(GroupMember(key_hash=auth.digest(key), code=code, number=joined + 1, name=" ".join(body.name.split()), diet=diet,
@@ -171,8 +175,10 @@ def pick(code: str, key: str | None, body: Pick) -> dict:
                 raise Refusal("UNKNOWN_DISH", "That dish is not on this kitchen's menu.")
             if not geo.open_now(kitchen, user):
                 raise Refusal("RESTAURANT_CLOSED", f"{kitchen.name} is closed.")
-            if reasons := blocked_reasons(dish, rules_of(friend, user, cart)):
-                raise Refusal("BLOCKED_BY_SAFETY_RULE", f"{dish.name} {'; '.join(reasons)}.")
+            if blocked_reasons(dish, rules_of(friend, user, cart)):
+                own = blocked_reasons(dish, Rules(friend.diet, frozenset(friend.allergens), frozenset(friend.untracked)))
+                # A friend hears their own reasons only. The user's allergies are not theirs to know.
+                raise Refusal("BLOCKED_BY_SAFETY_RULE", f"{dish.name} {'; '.join(own) or 'does not suit a diet or an allergy in this group'}.")
             items[body.dish_id] = body.quantity
         friend.items, cart.approval_hash = items, None
         void_confirmations(s, user)  # the user has not seen this change, so an earlier receipt no longer counts
@@ -186,9 +192,9 @@ def see(code: str, key: str | None) -> dict:
         group, user = _find(s, code)
         cart, friend = load_cart(s, user), _me(s, group, key)
         order = s.get(Order, group.order_id) if group.order_id else None
-        kitchen = catalog().restaurants.get(order.restaurant_id if order else cart.restaurant_id)
-        expired = group.opened_at < now() - timedelta(hours=config.GROUP_HOURS)
-        out = {"state": "ordered" if order else "closed" if group.closed_at or expired or not kitchen else "open",
+        closed = not order and bool(group.closed_at or _expired(group))  # then the cart is private again, its kitchen too
+        kitchen = None if closed else catalog().restaurants.get(order.restaurant_id if order else cart.restaurant_id)
+        out = {"state": "ordered" if order else "closed" if closed else "open" if kitchen else "waiting",
                "restaurant_name": kitchen.name if kitchen else None, "cuisine": kitchen.cuisine if kitchen else None,
                "order_status": status_of(order) if order else None, "you": None, "menu": [], "left_out": 0}
         if friend is None:
