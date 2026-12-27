@@ -613,6 +613,25 @@ async def _pick(turn: Turn, user, chat: dict, dish_id: str, quantity: int) -> tu
     return asked, added.format(dish=asked) if ok and data["status"] == "ready" else basic.verdict(ok, data, f"Added {asked}"), None
 
 
+def _swap_hint(user, cart, text: str) -> str:
+    """"Swap it for something less spicy": code picks out what this kitchen has, so no model has to guess or empty the cart."""
+    asked = _asked(text)
+    if basic.wanted_words(asked) or basic.cuisine_in(asked) or not re.search(  # a dish by name, or "change it to two"
+            r"\b(?:something|anything|else|other|another|different|kuch|dusr\w+|koi|spic\w+|teekha|mirchi?|mild\w*|cheaper|less|sast[aei])\b", to_latin(text.lower())):
+        return f"Search with query \"{cart.restaurant_name}\" first: a swap must come from the same restaurant."
+    t, now = to_latin(text.lower()), {line.dish_id for line in cart.lines}
+    spice, price = max(x.spice_level for x in cart.lines), max(x.unit_price for x in cart.lines)
+    fits = [d for d in options._open_dishes(user, [catalog().restaurants[cart.restaurant_id]]) if d.id not in now
+            and (d.spice_level < spice or not re.search(r"\b(?:less|not (?:so |too )?|kam|low)[\s-]*(?:spicy|spice|teekha|mirchi?)\b|\bmild(?:er)?\b", t))
+            and (d.spice_level > spice or not re.search(r"\bspicier\b|\b(?:more|zyada|extra)[\s-]*(?:spicy|teekha)\b", t))
+            and (d.price < price or not re.search(r"\b(?:cheaper|less expensive|sasta|saste|sasti)\b", t))]
+    fits = list({re.sub(r" \(.*", "", d.name): d for d in reversed(fits)}.values())[::-1][:6]  # each dish once, the best rated one
+    if not fits:
+        return f"{cart.restaurant_name} has nothing else that fits. Keep the cart as it is, say so, and ask what they would like."
+    return (f"A swap must come from the same restaurant. These fit at {cart.restaurant_name}: "
+            + "; ".join(f"{d.id} {d.name} (Rs {d.price}, spice {d.spice_level})" for d in fits) + ". Add one of them, then set the old dish to quantity 0.")
+
+
 def _asked(text: str) -> str:
     """The message without what the user does not want: "swap the paneer for ...", "no egg", "anything but chinese"."""
     t = re.sub(r"\b(?:swap|replace|change)\b.*?(?=\b(?:for|with|to|by)\b|$)|\b(?:other than|instead of|except|anything but)\b[^,.;!?]*", " ", to_latin(text.lower()))
@@ -668,8 +687,9 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
         basic.dish_words(text) or wished.clauses() or wished.min_spice or wished.max_spice)
     cuisine = _wanted_cuisine(text)
     cart = await run_in_threadpool(orders.view_cart, user)
-    if cart.lines and re.search(r"\b(?:swap|replace|instead|change|badal\w*)\b", text.lower()):
-        state += f"\nThis changes the cart. Search with query \"{cart.restaurant_name}\" first: a swap must come from the same restaurant."
+    swaps = cart.lines and re.search(r"\b(?:swap|replace|instead|change|badal\w*)\b", to_latin(text.lower()))
+    if swaps:
+        state += "\nThis changes the cart. " + await run_in_threadpool(_swap_hint, user, cart, text)
     if cart.friends or re.search(r"\b(?:group|together|friends|dosto\w*|saath)\b", to_latin(text.lower())):
         state += ("\nGroup order: with a dish in the cart, the user taps \"Order with friends\" under it and shares the link. Friends add their own dishes "
                   "there. You cannot make that link, add friends or change their dishes.")
@@ -724,6 +744,16 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
             if turn.waiting and "?" not in reply.text and not (await run_in_threadpool(orders.view_cart, user)).lines:
                 # "Remove this and get a dosa": the add came first and was refused, then the cart was emptied. Now it fits.
                 await turn.add(**turn.waiting)
+                for event in turn.drain():
+                    yield event
+            elif swaps and turn.changed and not re.search(r"\bhata\w*|\b(?:empty|clear)\b", to_latin(text.lower())) and not basic._REMOVE.search(text.lower()) \
+                    and not (await run_in_threadpool(orders.view_cart, user)).restaurant_id:
+                # Eval case X3, 27 Dec: the old dish was taken out, the new one refused. A swap never ends with nothing.
+                for line in cart.lines:
+                    ok, _ = await turn.call("add_to_cart", dish_id=line.dish_id, quantity=line.quantity, mode="set")
+                if ok:
+                    await turn.call("preview_order")
+                    yield {"type": "text", "delta": f" (To be clear: {cart.lines[-1].name} stays in your cart until you choose.)"}
                 for event in turn.drain():
                     yield event
             return

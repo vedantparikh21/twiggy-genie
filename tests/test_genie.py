@@ -465,8 +465,40 @@ def test_a_cuisine_the_user_named_is_never_forgotten(genie):
 def test_a_swap_is_pointed_at_the_same_restaurant(genie):
     genie("a dosa", [DOSA], "Say yes to order.")
     place = genie.cart()["restaurant_name"]
-    genie("swap it for something less spicy", "Ok.")
+    genie("swap it for an idli", "Ok.")
     assert f'Search with query "{place}"' in genie.script.seen[0][0][0]["content"]
+
+
+@pytest.mark.parametrize("wish, fits", [
+    ("swap it for something less spicy", lambda new, old: new.spice_level < old.spice_level), ("isko badal do, kam teekha", lambda new, old: new.spice_level < old.spice_level),
+    ("change it to something cheaper", lambda new, old: new.price < old.price), ("swap it for something spicier", lambda new, old: new.spice_level > old.spice_level)])
+def test_code_finds_what_a_swap_can_be(genie, wish, fits):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    genie(wish, "Ok.")
+    hint = genie.script.seen[0][0][0]["content"].split("These fit at")[1].split("Add one of them")[0]
+    found = [catalog().dishes[x] for x in re.findall(r"\bD\d{4}\b", hint)]
+    old = catalog().dishes["D0001"]
+    assert found and all(fits(d, old) and d.restaurant_id == old.restaurant_id and d.veg_type == "veg" and "peanut" not in d.allergens for d in found)
+
+
+@pytest.mark.parametrize("wish", ["change it to two", "change my address", "replace the dosa with idli"])
+def test_other_changes_get_no_list_of_dishes(genie, wish):
+    genie("a dosa", [DOSA], "Say yes to order.")
+    genie(wish, "Ok.")
+    assert "These fit at" not in genie.script.seen[0][0][0]["content"]
+
+
+def test_a_swap_never_ends_with_an_empty_cart(genie):
+    """Eval case X3 on the live site: the old dish was removed, then the new one was from another restaurant."""
+    genie("a dosa", [DOSA], "Say yes to order.")
+    elsewhere = next(d for r in catalog().restaurants.values() if r.city == "Bengaluru" and r.is_open and r.id != "R001"
+                     for d in catalog().menus[r.id] if d.veg_type == "veg" and "peanut" not in d.allergens)
+    out = ("add_to_cart", {"dish_id": "D0001", "quantity": 0, "mode": "set"})
+    events = genie("swap it for something less spicy", [("add_to_cart", {"dish_id": elsewhere.id}), out], "That is from another restaurant. Should I replace the cart?")
+    assert [(x["dish_id"], x["quantity"]) for x in genie.cart()["lines"]] == [("D0001", 1)]
+    assert "stays in your cart" in said(events) and receipts(events) == ["ready"]
+    genie("change of plan, remove the dosa", [out], "Removed.")  # but what they want gone goes
+    assert genie.cart()["lines"] == []
 
 
 @pytest.mark.parametrize("said", ["anything but chinese, under 300", "I don't want anything sweet, get me something under 200"])
