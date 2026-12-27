@@ -632,6 +632,20 @@ def _swap_hint(user, cart, text: str) -> str:
             + "; ".join(f"{d.id} {d.name} (Rs {d.price}, spice {d.spice_level})" for d in fits) + ". Add one of them, then set the old dish to quantity 0.")
 
 
+def _left_behind(user, before, text: str):
+    """Eval case X3 again, 27 Dec: the new dish was added and the old one forgotten. Returns the old dish of a finished swap."""
+    t = to_latin(text.lower())
+    if not re.search(r"\b(?:swap|replace|badal\w*|change)\b|\binstead(?! of)\b", t) or re.search(r"\b(?:add|also|too|extra|both|along|keep)\b", t):
+        return None
+    now = {x.dish_id: x.quantity for x in orders.view_cart(user).lines}
+    if not now.keys() - {x.dish_id for x in before.lines}:
+        return None  # nothing new came in
+    out = (re.search(r"\b(?:swap|replace|change)\b(.*?)(?:\b(?:for|with|to|by)\b|$)", t) or ["", ""])[1]
+    named = [x for x in before.lines if search._words(basic.dish_words(out)) & search._words(x.name)]
+    old = named or before.lines
+    return old[0] if len(old) == 1 and now.get(old[0].dish_id) == old[0].quantity else None  # two could be meant: leave it to Genie
+
+
 def _asked(text: str) -> str:
     """The message without what the user does not want: "swap the paneer for ...", "no egg", "anything but chinese"."""
     t = re.sub(r"\b(?:swap|replace|change)\b.*?(?=\b(?:for|with|to|by)\b|$)|\b(?:other than|instead of|except|anything but)\b[^,.;!?]*", " ", to_latin(text.lower()))
@@ -793,6 +807,10 @@ async def _think(turn: Turn, user, chat: dict, text: str, usage: dict, wished: w
                     if not ok and "DIFFERENT_RESTAURANT" in str(data):
                         turn.waiting = args
                     cart_changed = (cart_changed or name == "add_to_cart") and not (ok and name == "preview_order")
+            if swaps and turn.changed and i == len(reply.tool_calls) - 1 and (old := await run_in_threadpool(_left_behind, user, cart, text)):
+                if (await turn.call("add_to_cart", dish_id=old.dish_id, quantity=0, mode="set"))[0]:
+                    cart_changed = True
+                    answer += f"\n(App: {old.name} is out of the cart now, because the user asked to swap it.)"
             if cart_changed and i == len(reply.tool_calls) - 1:
                 ok, data = await turn.call("preview_order")
                 if ok:

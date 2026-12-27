@@ -488,6 +488,30 @@ def test_other_changes_get_no_list_of_dishes(genie, wish):
     assert "These fit at" not in genie.script.seen[0][0][0]["content"]
 
 
+IDLI = ("add_to_cart", {"dish_id": "D0011"})  # another dish of the same kitchen
+
+
+@pytest.mark.parametrize("wish, left", [
+    ("swap it for something less spicy", ["D0011"]), ("swap the dosa for something less spicy", ["D0011"]), ("something less spicy instead", ["D0011"]),
+    ("isko badal do, kam teekha", ["D0011"]), ("change my order, also add something less spicy", ["D0001", "D0011"]), ("add something less spicy", ["D0001", "D0011"])])
+def test_code_finishes_a_swap(genie, wish, left):
+    """The model added the new dish, forgot the old one and said it was gone."""
+    genie("a dosa", [DOSA], "Say yes to order.")
+    events = genie(wish, [IDLI], "Swapped. Say yes to order.")
+    assert sorted(x["dish_id"] for x in genie.cart()["lines"]) == left
+    assert [x["dish_id"] for x in next(e for e in reversed(events) if e["type"] == "receipt")["preview"]["cart"]["lines"]] == left
+
+
+def test_a_swap_in_a_full_cart_takes_out_the_named_dish_only(genie):
+    third = next(d for d in catalog().menus["R001"] if d.veg_type == "veg" and "peanut" not in d.allergens and d.id not in ("D0001", "D0011")
+                 and not {"dosa", "idli"} & set(d.name.lower().split()))
+    genie("a dosa and that", [DOSA, IDLI], "Say yes to order.")
+    genie("swap the dosa for something less spicy", [("add_to_cart", {"dish_id": third.id})], "Swapped.")
+    assert sorted(x["dish_id"] for x in genie.cart()["lines"]) == sorted(["D0011", third.id])
+    genie("swap one for something else", [DOSA], "Swapped.")  # which one? Code does not guess
+    assert len(genie.cart()["lines"]) == 3
+
+
 def test_a_swap_never_ends_with_an_empty_cart(genie):
     """Eval case X3 on the live site: the old dish was removed, then the new one was from another restaurant."""
     genie("a dosa", [DOSA], "Say yes to order.")
