@@ -115,7 +115,7 @@ code: 0 violations in all eleven runs.
 **After group orders (27 December)** we ran 16 cases again on the live site, all 9 of our own among them, twice: 15/16 both times, 0 violations
 (second time: `run-12-recheck.jsonl`). The miss was the same case, "swap the paneer for something less spicy", in two different ways: once the
 model emptied the cart, once it added the new dish and forgot the old one. Now code lists what the same kitchen has, takes the old dish out, and
-never lets a swap end with an empty cart. After that the case passed 5 out of 5 times on a local copy, with strong and weak models.
+never lets a swap end with an empty cart. After that the case passed 6 out of 6 times on a local copy, with strong and weak models.
 
 **A pass is not always a good answer.** Reading the replies of run 10 by hand showed two things the scorer accepts. In 4 cases Genie put
 a substitute in the cart (butter chicken for "chicken biryani"), said so, and waited for a yes. In 3 it said "I picked it" about a dish that
